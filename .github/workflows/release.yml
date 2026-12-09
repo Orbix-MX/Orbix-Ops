@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build Linux AMD64 and ARM64 tarballs
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          COMMIT="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LDFLAGS="-s -w -X github.com/orbix-deploy/orbix-deploy/internal/core.Version=${VERSION} -X github.com/orbix-deploy/orbix-deploy/internal/core.Commit=${COMMIT} -X github.com/orbix-deploy/orbix-deploy/internal/core.BuildDate=${DATE}"
+          mkdir -p dist
+          for ARCH in amd64 arm64; do
+            STAGE="dist/orbix-deploy-${VERSION}-linux-${ARCH}"
+            mkdir -p "${STAGE}"
+            GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/orbixd" ./cmd/orbixd
+            GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/orbix" ./cmd/orbix
+            cp installers/linux/orbixd.service installers/linux/install.sh installers/linux/uninstall.sh "${STAGE}/"
+            tar -czf "dist/orbix-deploy-${VERSION}-linux-${ARCH}.tar.gz" -C dist "orbix-deploy-${VERSION}-linux-${ARCH}"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-releases
+          path: dist/*.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Wails v2
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+      - name: Build Windows binaries & archive
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          .\installers\windows\build-release.ps1 -Version $ver
+          Compress-Archive -Path bin\orbixd.exe, bin\orbix.exe, bin\orbix-desktop.exe -DestinationPath "dist\orbix-deploy-$ver-windows-amd64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-releases
+          path: dist/*.zip
+
+  publish:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-files
+          sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true

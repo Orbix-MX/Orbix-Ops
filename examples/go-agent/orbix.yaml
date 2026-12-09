@@ -1,0 +1,21 @@
+version: 1
+
+application:
+  name: go-ai-agent
+  description: Reference Go AI Agent for Orbix Deploy
+
+source:
+  branch: main
+
+runtime:
+  type: go
+
+healthcheck:
+  path: /health
+  interval: 10s
+  timeout: 5s
+  retries: 3
+
+deployment:
+  strategy: blue-green
+  keep_releases: 3

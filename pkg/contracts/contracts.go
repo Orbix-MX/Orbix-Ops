@@ -1,0 +1,328 @@
+package contracts
+
+import "time"
+
+// ErrorResponse is the standard structured error payload returned by the Admin API.
+type ErrorResponse struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Field   string `json:"field,omitempty"`
+}
+
+type HealthResponse struct {
+	Status    string    `json:"status"`
+	Version   string    `json:"version"`
+	DBOK      bool      `json:"db_ok"`
+	UptimeSec int64     `json:"uptime_sec"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+type GPUInfoDTO struct {
+	Index          int     `json:"index"`
+	Name           string  `json:"name"`
+	UtilizationPct float64 `json:"utilization_pct"`
+	MemoryUsedMB   uint64  `json:"memory_used_mb"`
+	MemoryTotalMB  uint64  `json:"memory_total_mb"`
+	TemperatureC   float64 `json:"temperature_c"`
+}
+
+type SystemInfoResponse struct {
+	Version           string       `json:"version"`
+	Commit            string       `json:"commit"`
+	BuildDate         string       `json:"build_date"`
+	GoVersion         string       `json:"go_version"`
+	OS                string       `json:"os"`
+	Arch              string       `json:"arch"`
+	Hostname          string       `json:"hostname"`
+	DataDir           string       `json:"data_dir"`
+	AdminAddr         string       `json:"admin_addr"`
+	UptimeSec         int64        `json:"uptime_sec"`
+	ApplicationCount  int64        `json:"application_count"`
+	CPUCores          int          `json:"cpu_cores"`
+	MemoryTotalBytes  uint64       `json:"memory_total_bytes"`
+	MemoryUsedPercent float64      `json:"memory_used_percent"`
+	DiskTotalBytes    uint64       `json:"disk_total_bytes"`
+	DiskUsedPercent   float64      `json:"disk_used_percent"`
+	GPUs              []GPUInfoDTO `json:"gpus,omitempty"`
+}
+
+type HealthCheckDTO struct {
+	Path        string `json:"path"`
+	IntervalSec int    `json:"interval_sec"`
+	TimeoutSec  int    `json:"timeout_sec"`
+	Retries     int    `json:"retries"`
+}
+
+type ApplicationDTO struct {
+	ID                 string         `json:"id"`
+	Name               string         `json:"name"`
+	Description        string         `json:"description"`
+	RepoURL            string         `json:"repo_url"`
+	Branch             string         `json:"branch"`
+	RuntimeType        string         `json:"runtime_type"`
+	RuntimeVersion     string         `json:"runtime_version"`
+	WorkingDir         string         `json:"working_dir"`
+	InstallCmd         string         `json:"install_cmd"`
+	BuildCmd           string         `json:"build_cmd"`
+	StartCmd           string         `json:"start_cmd"`
+	DeployStrategy     string         `json:"deploy_strategy"`
+	DesiredPort        int            `json:"desired_port"`
+	HealthCheck        HealthCheckDTO `json:"health_check"`
+	RestartPolicy      string         `json:"restart_policy"`
+	DesiredState       string         `json:"desired_state"`
+	ActiveDeploymentID string         `json:"active_deployment_id,omitempty"`
+	AutoDeploy         bool           `json:"auto_deploy"`
+	KeepReleases       int            `json:"keep_releases"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
+}
+
+type CreateApplicationRequest struct {
+	Name           string          `json:"name"`
+	Description    string          `json:"description,omitempty"`
+	RepoURL        string          `json:"repo_url"`
+	Branch         string          `json:"branch,omitempty"`
+	RuntimeType    string          `json:"runtime_type,omitempty"`
+	RuntimeVersion string          `json:"runtime_version,omitempty"`
+	WorkingDir     string          `json:"working_dir,omitempty"`
+	InstallCmd     string          `json:"install_cmd,omitempty"`
+	BuildCmd       string          `json:"build_cmd,omitempty"`
+	StartCmd       string          `json:"start_cmd,omitempty"`
+	DeployStrategy string          `json:"deploy_strategy,omitempty"`
+	DesiredPort    int             `json:"desired_port,omitempty"`
+	HealthCheck    *HealthCheckDTO `json:"health_check,omitempty"`
+	RestartPolicy  string          `json:"restart_policy,omitempty"`
+	AutoDeploy     bool            `json:"auto_deploy,omitempty"`
+	KeepReleases   int             `json:"keep_releases,omitempty"`
+}
+
+type UpdateApplicationRequest struct {
+	Description    *string         `json:"description,omitempty"`
+	RepoURL        *string         `json:"repo_url,omitempty"`
+	Branch         *string         `json:"branch,omitempty"`
+	RuntimeType    *string         `json:"runtime_type,omitempty"`
+	RuntimeVersion *string         `json:"runtime_version,omitempty"`
+	WorkingDir     *string         `json:"working_dir,omitempty"`
+	InstallCmd     *string         `json:"install_cmd,omitempty"`
+	BuildCmd       *string         `json:"build_cmd,omitempty"`
+	StartCmd       *string         `json:"start_cmd,omitempty"`
+	DeployStrategy *string         `json:"deploy_strategy,omitempty"`
+	DesiredPort    *int            `json:"desired_port,omitempty"`
+	HealthCheck    *HealthCheckDTO `json:"health_check,omitempty"`
+	RestartPolicy  *string         `json:"restart_policy,omitempty"`
+	AutoDeploy     *bool           `json:"auto_deploy,omitempty"`
+	KeepReleases   *int            `json:"keep_releases,omitempty"`
+}
+
+type ApplicationListResponse struct {
+	Items []ApplicationDTO `json:"items"`
+	Total int              `json:"total"`
+}
+
+type EnvVarDTO struct {
+	Key       string    `json:"key"`
+	Value     string    `json:"value,omitempty"` // Always omitted for secrets.
+	IsSecret  bool      `json:"is_secret"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type SetEnvVarRequest struct {
+	Key      string `json:"key"`
+	Value    string `json:"value"`
+	IsSecret bool   `json:"is_secret"`
+}
+
+type EnvVarListResponse struct {
+	Items []EnvVarDTO `json:"items"`
+	Total int         `json:"total"`
+}
+
+type DeploymentDTO struct {
+	ID            string     `json:"id"`
+	AppID         string     `json:"app_id"`
+	SequenceNum   int64      `json:"sequence_num"`
+	CommitSHA     string     `json:"commit_sha"`
+	CommitMessage string     `json:"commit_message"`
+	TriggerType   string     `json:"trigger_type"`
+	Status        string     `json:"status"`
+	ReleaseDir    string     `json:"release_dir"`
+	AssignedPort  int        `json:"assigned_port"`
+	ErrorMessage  string     `json:"error_message,omitempty"`
+	LogPath       string     `json:"log_path,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+type DeploymentListResponse struct {
+	Items []DeploymentDTO `json:"items"`
+	Total int             `json:"total"`
+}
+
+type ProcessInstanceDTO struct {
+	ID           string     `json:"id"`
+	AppID        string     `json:"app_id"`
+	DeploymentID string     `json:"deployment_id"`
+	PID          int        `json:"pid"`
+	Port         int        `json:"port"`
+	Status       string     `json:"status"`
+	RestartCount int        `json:"restart_count"`
+	StartedAt    time.Time  `json:"started_at"`
+	StoppedAt    *time.Time `json:"stopped_at,omitempty"`
+}
+
+type ProcessMetricsDTO struct {
+	AppID        string  `json:"app_id"`
+	DeploymentID string  `json:"deployment_id,omitempty"`
+	PID          int     `json:"pid"`
+	Port         int     `json:"port"`
+	Status       string  `json:"status"`
+	RestartCount int     `json:"restart_count"`
+	UptimeSec    int64   `json:"uptime_sec"`
+	CPUPercent   float64 `json:"cpu_percent"`
+	MemoryBytes  uint64  `json:"memory_bytes"`
+}
+
+type LogEntryDTO struct {
+	Timestamp time.Time `json:"timestamp"`
+	Stream    string    `json:"stream"`
+	Message   string    `json:"message"`
+}
+
+type LogTailResponse struct {
+	AppID string        `json:"app_id"`
+	Items []LogEntryDTO `json:"items"`
+}
+
+type DomainDTO struct {
+	ID                 string    `json:"id"`
+	AppID              string    `json:"app_id"`
+	Hostname           string    `json:"hostname"`
+	ExposeMode         string    `json:"expose_mode"`
+	DNSProvider        string    `json:"dns_provider,omitempty"`
+	PublicIP           string    `json:"public_ip,omitempty"`
+	CloudflareZoneID   string    `json:"cloudflare_zone_id,omitempty"`
+	CloudflareRecordID string    `json:"cloudflare_record_id,omitempty"`
+	TunnelRouteStatus  string    `json:"tunnel_route_status"`
+	TLSVerified        bool      `json:"tls_verified"`
+	LastError          string    `json:"last_error,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+type AddDomainRequest struct {
+	App        string `json:"app"`
+	Hostname   string `json:"hostname"`
+	ExposeMode string `json:"expose_mode,omitempty"`
+	LocalOnly  bool   `json:"local_only,omitempty"`
+}
+
+type DomainListResponse struct {
+	Items []DomainDTO `json:"items"`
+	Total int         `json:"total"`
+}
+
+type GoDaddySetupRequest struct {
+	APIKey    string `json:"api_key,omitempty"`
+	APISecret string `json:"api_secret,omitempty"`
+	PublicIP  string `json:"public_ip,omitempty"`
+}
+
+type GoDaddyStatusDTO struct {
+	APIConfigured bool   `json:"api_configured"`
+	PublicIP      string `json:"public_ip,omitempty"`
+	DetectedIP    string `json:"detected_ip,omitempty"`
+}
+
+type TunnelSetupRequest struct {
+	AccountID  string `json:"account_id"`
+	APIToken   string `json:"api_token"`
+	TunnelName string `json:"tunnel_name,omitempty"`
+	TunnelID   string `json:"tunnel_id,omitempty"`
+}
+
+type TunnelStatusDTO struct {
+	Configured         bool   `json:"configured"`
+	AccountID          string `json:"account_id,omitempty"`
+	TunnelID           string `json:"tunnel_id,omitempty"`
+	TunnelName         string `json:"tunnel_name,omitempty"`
+	RemoteStatus       string `json:"remote_status,omitempty"`
+	Connections        int    `json:"connections"`
+	CloudflaredRunning bool   `json:"cloudflared_running"`
+	CloudflaredPID     int    `json:"cloudflared_pid,omitempty"`
+	CaddyRunning       bool   `json:"caddy_running"`
+	CaddyProxyAddr     string `json:"caddy_proxy_addr,omitempty"`
+	CaddyRouteCount    int    `json:"caddy_route_count"`
+}
+
+type RollbackRequest struct {
+	DeploymentID string `json:"deployment_id,omitempty"`
+}
+
+type ConfigureWebhookRequest struct {
+	Secret          string `json:"secret,omitempty"`
+	AutoDeploy      bool   `json:"auto_deploy"`
+	WebhookHostname string `json:"webhook_hostname,omitempty"`
+}
+
+type ConfigureWebhookResponse struct {
+	AppID             string `json:"app_id"`
+	AppName           string `json:"app_name"`
+	Configured        bool   `json:"configured"`
+	AutoDeploy        bool   `json:"auto_deploy"`
+	EndpointPath      string `json:"endpoint_path"`
+	AzureEndpointPath string `json:"azure_endpoint_path"`
+	WebhookSecret     string `json:"webhook_secret"`
+	WebhookHostname   string `json:"webhook_hostname,omitempty"`
+}
+
+type WebhookEventDTO struct {
+	ID             string    `json:"id"`
+	DeliveryID     string    `json:"delivery_id"`
+	EventType      string    `json:"event_type"`
+	Branch         string    `json:"branch,omitempty"`
+	CommitSHA      string    `json:"commit_sha,omitempty"`
+	SignatureValid bool      `json:"signature_valid"`
+	Status         string    `json:"status"`
+	Reason         string    `json:"reason,omitempty"`
+	ReceivedAt     time.Time `json:"received_at"`
+}
+
+type WebhookStatusResponse struct {
+	AppID             string            `json:"app_id"`
+	AppName           string            `json:"app_name"`
+	Configured        bool              `json:"configured"`
+	AutoDeploy        bool              `json:"auto_deploy"`
+	EndpointPath      string            `json:"endpoint_path"`
+	AzureEndpointPath string            `json:"azure_endpoint_path"`
+	RecentEvents      []WebhookEventDTO `json:"recent_events"`
+}
+
+type SetGitTokenRequest struct {
+	Token string `json:"token"`
+}
+
+type GitTokenStatusResponse struct {
+	Configured bool `json:"configured"`
+}
+
+type RuntimeInfoDTO struct {
+	Type      string `json:"type"`
+	Available bool   `json:"available"`
+	Detail    string `json:"detail"`
+}
+
+type RuntimeListResponse struct {
+	Items []RuntimeInfoDTO `json:"items"`
+	Total int              `json:"total"`
+}
+
+type BackupRequest struct {
+	OutputPath string `json:"output_path,omitempty"`
+}
+
+type BackupResponse struct {
+	Path      string    `json:"path"`
+	SizeBytes int64     `json:"size_bytes"`
+	CreatedAt time.Time `json:"created_at"`
+}

@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (unit & integration)
+        env:
+          ORBIX_SKIP_NETWORK_TESTS: "1"
+        run: go test -race -v ./...
+
+      - name: Build daemon, CLI, and Go reference agent
+        run: |
+          go build ./cmd/orbixd
+          go build ./cmd/orbix
+          cd examples/go-agent && go vet ./... && go build .
+
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build desktop frontend
+        working-directory: cmd/orbix-desktop/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Test & build desktop Go app
+        working-directory: cmd/orbix-desktop
+        run: |
+          go test -v ./...
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+          wails build -s -trimpath -o orbix-desktop.exe
+
+  cross-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cross-compile Windows AMD64, Linux AMD64, Linux ARM64
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o dist/orbixd-windows-amd64.exe ./cmd/orbixd
+          GOOS=windows GOARCH=amd64 go build -o dist/orbix-windows-amd64.exe ./cmd/orbix
+          GOOS=linux GOARCH=amd64 go build -o dist/orbixd-linux-amd64 ./cmd/orbixd
+          GOOS=linux GOARCH=amd64 go build -o dist/orbix-linux-amd64 ./cmd/orbix
+          GOOS=linux GOARCH=arm64 go build -o dist/orbixd-linux-arm64 ./cmd/orbixd
+          GOOS=linux GOARCH=arm64 go build -o dist/orbix-linux-arm64 ./cmd/orbix

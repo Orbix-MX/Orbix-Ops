@@ -1,0 +1,33 @@
+# Security Architecture & Threat Model — Orbix Deploy
+
+## 1. Security Posture & Trust Boundaries
+Orbix Deploy executes user-configured build and start commands natively on the host OS. **Arbitrary code execution by an authorized administrator is an intentional capability**, making the control plane a high-value security boundary.
+
+### Explicit MVP Trust Assumptions
+- Single-operator / trusted administrator model.
+- Repositories deployed are trusted by the operator.
+- **Native isolation limits**: Python virtual environments (`uv`), Go binaries, Win32 Job Objects, and Linux process groups provide **resource/lifecycle isolation**, NOT a security sandbox equivalent to containers or VMs. Untrusted multi-tenant workloads are explicitly out of MVP scope.
+
+## 2. Threat Model & Mitigations
+
+| Threat | Surface | Mitigation |
+| :--- | :--- | :--- |
+| **Unauthorized local RCE / DNS Rebinding** | Admin API (`127.0.0.1:9090`) | Mandatory high-entropy Bearer token (256-bit random) in `Authorization` header; strict `Host` header allowlist (`127.0.0.1`, `localhost`); token file protected with restrictive OS ACLs (`0600` on Linux; owner/service-only ACL on Windows). |
+| **Admin API Exposure via Tunnel** | Cloudflare Tunnel / Caddy | Admin API and Caddy Admin API bind strictly to loopback on dedicated ports and are **never** registered as Caddy proxy routes. Public webhooks use an isolated listener (`127.0.0.1:9091`). |
+| **Forged or Replayed Webhooks** | `POST /webhooks/github` | Mandatory HMAC-SHA256 verification (`X-Hub-Signature-256`) using constant-time comparison against per-app encrypted webhook secret; `X-GitHub-Delivery` deduplication stored in `webhook_events` table. |
+| **Secret Leakage in DB / Logs / API** | SQLite, Logs, Git, HTTP API | Secrets encrypted at rest via AES-256-GCM; read APIs return masked metadata only (`is_secret: true`, never plaintext); log pipeline runs an active secret redactor over stdout/stderr and build output; Git uses ephemeral `GIT_ASKPASS` (never tokens in `.git/config` or URLs). |
+| **Command Injection** | Administrative endpoints & adapters | Never pass untrusted parameters through a shell when invoking internal tools (`git`, `uv`, `go`, `cloudflared`); pass argument slices directly to `exec.CommandContext`. User-defined build/start commands are strictly admin-authenticated. |
+| **Path Traversal** | Release dirs, working_dir, logs | Canonicalize paths with `filepath.Clean` + `filepath.Rel` verification ensuring working directories and artifacts stay strictly inside the assigned release root. |
+| **Privilege Escalation** | OS Service execution | Run `orbixd` under least-privilege service account (`NT SERVICE\orbixd` on Windows; non-root `orbix` user on Linux), never `root` or unrestricted interactive admin when avoidable. |
+| **DNS Hijacking / Destructive Cleanup** | Cloudflare API | Require least-privilege scoped API tokens (Zone DNS Edit + Account Tunnel Edit — never Global API Key). Track Orbix-managed DNS record IDs in SQLite and never delete unmanaged DNS records. |
+
+## 3. Secret Encryption & Unattended Boot
+To survive unattended OS reboots without interactive passphrases:
+- **Data Encryption**: Each secret row in SQLite stores `ciphertext`, `nonce`, and `key_version` encrypted with AES-256-GCM.
+- **Key Encryption Key (KEK) Storage**:
+  - **Windows**: Protected via Windows DPAPI (`CryptProtectData`), bound to the machine/service security context.
+  - **Linux**: 32-byte random master key stored at `/var/lib/orbix/master.key` with mode `0600` owned exclusively by the `orbix` service user (compatible with future `systemd-creds` integration).
+- **Documented Limit**: This architecture protects SQLite backups, file leaks, and accidental disclosure. It cannot defend against an attacker who already holds `SYSTEM`/`root` privileges on the host.
+
+## 4. Audit Logging
+Every mutating administrative operation (app create/update/delete, secret set/delete, deploy trigger, rollback, domain attach/remove, webhook config) writes an append-only `audit_events` record capturing timestamp, actor/source (`cli`, `desktop`, `webhook`, `system`), action, target resource ID, outcome, and sanitized metadata.

@@ -1,0 +1,251 @@
+openapi: 3.1.0
+info:
+  title: Orbix Deploy Admin API
+  version: 0.1.0
+  description: Local loopback administrative API exposed by orbixd and consumed by orbix CLI and orbix-desktop.
+servers:
+  - url: http://127.0.0.1:9090
+security:
+  - BearerAuth: []
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        field: { type: string }
+    HealthResponse:
+      type: object
+      required: [status, version, db_ok, uptime_sec, timestamp]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        db_ok: { type: boolean }
+        uptime_sec: { type: integer }
+        timestamp: { type: string, format: date-time }
+    HealthCheckConfig:
+      type: object
+      properties:
+        path: { type: string, default: /health }
+        interval_sec: { type: integer, default: 10 }
+        timeout_sec: { type: integer, default: 5 }
+        retries: { type: integer, default: 3 }
+    Application:
+      type: object
+      required: [id, name, repo_url, branch, runtime_type, deploy_strategy, desired_state]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        repo_url: { type: string, format: uri }
+        branch: { type: string }
+        runtime_type: { type: string, enum: [auto, python, go] }
+        runtime_version: { type: string }
+        working_dir: { type: string }
+        install_cmd: { type: string }
+        build_cmd: { type: string }
+        start_cmd: { type: string }
+        deploy_strategy: { type: string, enum: [blue-green, recreate] }
+        desired_port: { type: integer }
+        health_check: { $ref: '#/components/schemas/HealthCheckConfig' }
+        restart_policy: { type: string, enum: [always, on-failure, never] }
+        desired_state: { type: string, enum: [running, stopped] }
+        active_deployment_id: { type: string }
+        auto_deploy: { type: boolean }
+        keep_releases: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+paths:
+  /api/v1/system/health:
+    get:
+      summary: Daemon and SQLite health check
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthResponse' }
+  /api/v1/system/info:
+    get:
+      summary: Daemon metadata, live host metrics, and optional GPU telemetry
+      responses:
+        '200':
+          description: System info
+  /api/v1/system/backup:
+    post:
+      summary: Create an atomic online WAL-safe SQLite backup (VACUUM INTO)
+      responses:
+        '201':
+          description: Backup created
+  /api/v1/apps:
+    get:
+      summary: List all registered applications
+      responses:
+        '200':
+          description: Application list
+    post:
+      summary: Register a new application
+      responses:
+        '201':
+          description: Application created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+  /api/v1/apps/{idOrName}:
+    parameters:
+      - name: idOrName
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Inspect an application by UUID or name
+      responses:
+        '200':
+          description: Application details
+    patch:
+      summary: Update application desired configuration
+      responses:
+        '200':
+          description: Application updated
+    delete:
+      summary: Delete an application registration
+      responses:
+        '204':
+          description: Deleted
+  /api/v1/apps/{idOrName}/env:
+    get:
+      summary: List non-secret env vars and masked secret keys
+      responses:
+        '200': { description: Env var list }
+    put:
+      summary: Set or update an env var or encrypted secret
+      responses:
+        '200': { description: Saved env var metadata (secret value omitted) }
+  /api/v1/apps/{idOrName}/env/{key}:
+    delete:
+      summary: Delete an env var or secret
+      responses:
+        '204': { description: Deleted }
+  /api/v1/apps/{idOrName}/git-token:
+    get:
+      summary: Check whether an encrypted per-app Git PAT is configured
+      responses:
+        '200': { description: Token status }
+    put:
+      summary: Encrypt and store a Git PAT (Azure DevOps, GitHub, GitLab) for private repos
+      responses:
+        '200': { description: Token stored }
+    delete:
+      summary: Delete the per-app Git PAT
+      responses:
+        '204': { description: Deleted }
+  /api/v1/apps/{idOrName}/deploy:
+    post:
+      summary: Execute an immutable release deployment (blue-green or recreate)
+      responses:
+        '201': { description: Deployment succeeded }
+        '422': { description: Deployment failed with diagnostics }
+  /api/v1/apps/{idOrName}/deployments:
+    get:
+      summary: List deployment history for an application
+      responses:
+        '200': { description: Deployment history }
+  /api/v1/deployments/{deploymentID}:
+    get:
+      summary: Inspect a single deployment record
+      responses:
+        '200': { description: Deployment details }
+  /api/v1/apps/{idOrName}/start:
+    post:
+      summary: Start active deployed release
+      responses:
+        '200': { description: Process instance started }
+  /api/v1/apps/{idOrName}/stop:
+    post:
+      summary: Stop running application gracefully
+      responses:
+        '204': { description: Stopped }
+  /api/v1/apps/{idOrName}/restart:
+    post:
+      summary: Restart active deployed release
+      responses:
+        '200': { description: Process instance restarted }
+  /api/v1/apps/{idOrName}/metrics:
+    get:
+      summary: Inspect real OS CPU, memory, PID, and restart metrics
+      responses:
+        '200': { description: Live process metrics }
+  /api/v1/apps/{idOrName}/logs:
+    get:
+      summary: Fetch historical logs (JSON) or stream real-time logs via SSE (follow=true)
+      responses:
+        '200': { description: Log entries or SSE stream }
+  /api/v1/domains:
+    get:
+      summary: List custom domains (optionally filtered by ?app=)
+      responses:
+        '200': { description: Domain list }
+    post:
+      summary: Attach a custom domain to an app (cloudflare_tunnel, direct_https via GoDaddy/external DNS, or local_only)
+      responses:
+        '201': { description: Domain attached }
+  /api/v1/domains/{hostname}:
+    delete:
+      summary: Remove a domain route and its Orbix-managed Cloudflare or GoDaddy DNS record
+      responses:
+        '204': { description: Removed }
+  /api/v1/dns/godaddy/setup:
+    post:
+      summary: Configure optional encrypted GoDaddy DNS API credentials and/or public IPv4 for Direct HTTPS (:80/:443)
+      responses:
+        '200': { description: GoDaddy / Direct HTTPS configuration saved }
+  /api/v1/dns/godaddy/status:
+    get:
+      summary: Inspect GoDaddy DNS API configuration and public IPv4 status
+      responses:
+        '200': { description: GoDaddy DNS status }
+  /api/v1/tunnel/setup:
+    post:
+      summary: Configure Cloudflare Tunnel (create or attach remotely-managed tunnel)
+      responses:
+        '200': { description: Tunnel configured }
+  /api/v1/tunnel/status:
+    get:
+      summary: Inspect Cloudflare Tunnel and Caddy reverse proxy status
+      responses:
+        '200': { description: Tunnel and proxy status }
+  /api/v1/apps/{idOrName}/rollback:
+    post:
+      summary: Roll back an application to a retained immutable healthy release
+      responses:
+        '201': { description: Rollback succeeded }
+  /api/v1/deployments/{deploymentID}/cancel:
+    post:
+      summary: Cancel an in-flight deployment
+      responses:
+        '200': { description: Deployment cancelled }
+  /api/v1/apps/{idOrName}/webhook:
+    post:
+      summary: Configure encrypted GitHub HMAC webhook secret and auto-deploy
+      responses:
+        '200': { description: Webhook configured }
+    get:
+      summary: Inspect webhook status and recent deliveries (secret omitted)
+      responses:
+        '200': { description: Webhook status }
+  /api/v1/runtimes:
+    get:
+      summary: List registered native runtimes and host availability
+      responses:
+        '200': { description: Runtime list }
+  /api/v1/runtimes/{runtimeType}:
+    get:
+      summary: Inspect a specific runtime (python, go)
+      responses:
+        '200': { description: Runtime info }

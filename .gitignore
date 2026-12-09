@@ -1,0 +1,33 @@
+# Binaries & build outputs
+/bin/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# Local runtime data & secrets (never commit)
+.orbix/
+*.db
+*.db-shm
+*.db-wal
+*.key
+*.dpapi
+admin.token
+.env
+.env.*
+
+# Desktop frontend
+cmd/orbix-desktop/frontend/node_modules/
+cmd/orbix-desktop/frontend/dist/
+cmd/orbix-desktop/build/bin/
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

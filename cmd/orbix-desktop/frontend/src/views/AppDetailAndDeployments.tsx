@@ -1,0 +1,771 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Globe,
+  KeyRound,
+  Play,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Square,
+  Terminal,
+  Webhook,
+  XCircle,
+} from "lucide-react";
+import {
+  ApplicationDTO,
+  ConfigureWebhookResponse,
+  DeploymentDTO,
+  DomainDTO,
+  EnvVarDTO,
+  LogEntryDTO,
+  ProcessMetricsDTO,
+  WebhookStatusResponse,
+  formatBytes,
+  formatUptime,
+  getBridge,
+  subscribeLogs,
+} from "../lib/orbix";
+import { Badge, Button, Card, Input, Label, Select, statusTone } from "../components/ui";
+
+export function AppDetailView({
+  app,
+  onBack,
+  onRefreshApps,
+  notify,
+}: {
+  app: ApplicationDTO;
+  onBack: () => void;
+  onRefreshApps: () => void;
+  notify: (msg: string, type?: "ok" | "err") => void;
+}) {
+  const [tab, setTab] = useState<"overview" | "deployments" | "logs" | "env" | "domains" | "webhook">("overview");
+  const [metrics, setMetrics] = useState<ProcessMetricsDTO | null>(null);
+  const [deployments, setDeployments] = useState<DeploymentDTO[]>([]);
+  const [envVars, setEnvVars] = useState<EnvVarDTO[]>([]);
+  const [domains, setDomains] = useState<DomainDTO[]>([]);
+  const [webhook, setWebhook] = useState<WebhookStatusResponse | null>(null);
+  const [hasGitToken, setHasGitToken] = useState(false);
+  const [gitTokenInput, setGitTokenInput] = useState("");
+  const [newWebhookSecret, setNewWebhookSecret] = useState<ConfigureWebhookResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Sub-forms
+  const [envKey, setEnvKey] = useState("");
+  const [envVal, setEnvVal] = useState("");
+  const [envSecret, setEnvSecret] = useState(false);
+  const [hostname, setHostname] = useState("");
+  const [exposeMode, setExposeMode] = useState("cloudflare_tunnel");
+  const [whHost, setWhHost] = useState("");
+
+  const loadAll = async () => {
+    try {
+      const api = getBridge();
+      const [m, deps, envs, doms, wh, gt] = await Promise.all([
+        api.GetAppMetrics(app.name),
+        api.ListDeployments(app.name, 25),
+        api.ListEnv(app.name),
+        api.ListDomains(app.name),
+        api.GetWebhookStatus(app.name),
+        api.GetAppGitTokenStatus(app.name),
+      ]);
+      setMetrics(m);
+      setDeployments(deps.items || []);
+      setEnvVars(envs.items || []);
+      setDomains(doms.items || []);
+      setWebhook(wh);
+      setHasGitToken(Boolean(gt?.configured));
+    } catch (e) {
+      notify(String(e), "err");
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [app.id]);
+
+  const runOp = async (fn: () => Promise<void>, successMsg: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      notify(successMsg);
+      await loadAll();
+      onRefreshApps();
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ArrowLeft className="h-4 w-4" /> Apps
+          </Button>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-semibold">{app.name}</h1>
+              <Badge tone="info">{app.runtime_type}</Badge>
+              <Badge tone={statusTone(metrics?.status || app.desired_state)}>
+                {metrics?.status || app.desired_state}
+              </Badge>
+            </div>
+            <p className="text-xs font-mono text-slate-500">
+              {app.repo_url} ({app.branch})
+            </p>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            disabled={busy}
+            onClick={() =>
+              runOp(async () => {
+                await getBridge().DeployApp(app.name);
+              }, `Deployed "${app.name}"`)
+            }
+          >
+            <Rocket className="h-4 w-4" /> Deploy
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              runOp(async () => {
+                await getBridge().RestartApp(app.name);
+              }, `Restarted "${app.name}"`)
+            }
+          >
+            <RefreshCw className="h-4 w-4" /> Restart
+          </Button>
+          {metrics?.status === "running" ? (
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                runOp(async () => {
+                  await getBridge().StopApp(app.name);
+                }, `Stopped "${app.name}"`)
+              }
+            >
+              <Square className="h-4 w-4" /> Stop
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                runOp(async () => {
+                  await getBridge().StartApp(app.name);
+                }, `Started "${app.name}"`)
+              }
+            >
+              <Play className="h-4 w-4" /> Start
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 border-b pb-2 overflow-x-auto">
+        {(
+          [
+            ["overview", "Overview"],
+            ["deployments", `Deployments (${deployments.length})`],
+            ["logs", "Live Logs"],
+            ["env", `Env & Secrets (${envVars.length})`],
+            ["domains", `Domains (${domains.length})`],
+            ["webhook", "CI/CD Webhook"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+              tab === id
+                ? "bg-indigo-600 text-white"
+                : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card className="p-5 space-y-2 text-sm">
+            <h2 className="font-semibold mb-2">Live Process Metrics</h2>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-slate-500">Status</span>
+                <div className="font-semibold mt-0.5">{metrics?.status || "stopped"}</div>
+              </div>
+              <div>
+                <span className="text-slate-500">PID / Port</span>
+                <div className="font-mono mt-0.5">
+                  {metrics?.pid || "-"} / {metrics?.port || "-"}
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-500">CPU / RAM</span>
+                <div className="font-mono mt-0.5">
+                  {(metrics?.cpu_percent || 0).toFixed(2)}% / {formatBytes(metrics?.memory_bytes || 0)}
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-500">Uptime / Restarts</span>
+                <div className="font-mono mt-0.5">
+                  {formatUptime(metrics?.uptime_sec || 0)} / {metrics?.restart_count || 0}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-2 text-xs font-mono">
+            <h2 className="font-sans text-sm font-semibold mb-2">Configuration</h2>
+            <div>Strategy: {app.deploy_strategy}</div>
+            <div>Restart Policy: {app.restart_policy}</div>
+            <div>Health Check: {app.health_check.path} (retries={app.health_check.retries})</div>
+            <div>Working Dir: {app.working_dir}</div>
+            <div>Auto Deploy: {String(app.auto_deploy)}</div>
+            <div>Keep Releases: {app.keep_releases}</div>
+          </Card>
+
+          <Card className="p-5 md:col-span-2 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Private Repository Credentials (Azure Repos / GitHub / GitLab)</h2>
+              <Badge tone={hasGitToken ? "success" : "neutral"}>
+                {hasGitToken ? "Encrypted PAT Configured" : "Public / No PAT"}
+              </Badge>
+            </div>
+            <div className="flex gap-2 items-end">
+              <div className="flex-1">
+                <Label>Personal Access Token (never stored in Git URLs or logs)</Label>
+                <Input
+                  type="password"
+                  value={gitTokenInput}
+                  onChange={(e) => setGitTokenInput(e.target.value)}
+                  placeholder="Paste Azure DevOps PAT (Code:Read) or GitHub PAT"
+                />
+              </div>
+              <Button
+                size="sm"
+                disabled={busy || !gitTokenInput.trim()}
+                onClick={() =>
+                  runOp(async () => {
+                    await getBridge().SetAppGitToken(app.name, gitTokenInput.trim());
+                    setGitTokenInput("");
+                  }, "Encrypted Git PAT saved")
+                }
+              >
+                <KeyRound className="h-3.5 w-3.5" /> Save PAT
+              </Button>
+              {hasGitToken && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-rose-500"
+                  disabled={busy}
+                  onClick={() =>
+                    runOp(async () => {
+                      await getBridge().DeleteAppGitToken(app.name);
+                    }, "Removed Git PAT")
+                  }
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {tab === "deployments" && (
+        <Card className="overflow-hidden">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500 border-b">
+              <tr>
+                <th className="px-4 py-2.5">Release</th>
+                <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5">Trigger</th>
+                <th className="px-4 py-2.5">Commit</th>
+                <th className="px-4 py-2.5">Port</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {deployments.map((d) => (
+                <tr key={d.id}>
+                  <td className="px-4 py-2.5 font-mono text-xs">
+                    #{d.sequence_num} ({d.id.slice(0, 8)})
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <Badge tone={statusTone(d.status)}>{d.status}</Badge>
+                    {d.error_message && (
+                      <div className="text-xs text-rose-500 mt-1 max-w-xs truncate">{d.error_message}</div>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs">{d.trigger_type}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs">
+                    {d.commit_sha ? d.commit_sha.slice(0, 8) : "-"}{" "}
+                    <span className="font-sans text-slate-500">{d.commit_message}</span>
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs">{d.assigned_port || "-"}</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {d.status === "succeeded" && d.id !== app.active_deployment_id && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          runOp(async () => {
+                            await getBridge().RollbackApp(app.name, d.id);
+                          }, `Rolled back "${app.name}" to release #${d.sequence_num}`)
+                        }
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Rollback
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {tab === "logs" && <LogsView apps={[app]} lockedApp={app.name} notify={notify} />}
+
+      {tab === "env" && (
+        <Card className="p-5 space-y-4">
+          <div className="grid grid-cols-12 gap-2 items-end">
+            <div className="col-span-4">
+              <Label>Key</Label>
+              <Input value={envKey} onChange={(e) => setEnvKey(e.target.value)} placeholder="AI_API_KEY" />
+            </div>
+            <div className="col-span-5">
+              <Label>Value</Label>
+              <Input
+                type={envSecret ? "password" : "text"}
+                value={envVal}
+                onChange={(e) => setEnvVal(e.target.value)}
+                placeholder="value"
+              />
+            </div>
+            <div className="col-span-3 flex items-center gap-2 pb-1">
+              <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                <input type="checkbox" checked={envSecret} onChange={(e) => setEnvSecret(e.target.checked)} />
+                Secret
+              </label>
+              <Button
+                size="sm"
+                disabled={busy || !envKey.trim()}
+                onClick={() =>
+                  runOp(async () => {
+                    await getBridge().SetEnv(app.name, { key: envKey.trim(), value: envVal, is_secret: envSecret });
+                    setEnvKey("");
+                    setEnvVal("");
+                  }, `Saved ${envSecret ? "encrypted secret" : "env"} "${envKey.trim()}"`)
+                }
+              >
+                <KeyRound className="h-3.5 w-3.5" /> Save
+              </Button>
+            </div>
+          </div>
+
+          <div className="divide-y border rounded-lg">
+            {envVars.map((ev) => (
+              <div key={ev.key} className="px-3 py-2 flex items-center justify-between text-xs font-mono">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold">{ev.key}</span>
+                  <Badge tone={ev.is_secret ? "warn" : "neutral"}>{ev.is_secret ? "secret" : "env"}</Badge>
+                  <span className="text-slate-500">{ev.is_secret ? "********" : ev.value}</span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-rose-500"
+                  onClick={() =>
+                    runOp(async () => {
+                      await getBridge().DeleteEnv(app.name, ev.key);
+                    }, `Removed "${ev.key}"`)
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {tab === "domains" && (
+        <Card className="p-5 space-y-4">
+          <div className="flex flex-wrap gap-2 items-end">
+            <div className="flex-1 min-w-[220px]">
+              <Label>Hostname</Label>
+              <Input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="agent.example.com" />
+            </div>
+            <div className="w-64">
+              <Label>Expose Mode</Label>
+              <Select value={exposeMode} onChange={(e) => setExposeMode(e.target.value)}>
+                <option value="cloudflare_tunnel">Cloudflare Tunnel (0 open ports)</option>
+                <option value="direct_https">Direct HTTPS (GoDaddy / External DNS)</option>
+                <option value="local_only">Local Caddy Only</option>
+              </Select>
+            </div>
+            <Button
+              disabled={busy || !hostname.trim()}
+              onClick={() =>
+                runOp(async () => {
+                  await getBridge().AddDomain({ app: app.name, hostname: hostname.trim(), expose_mode: exposeMode });
+                  setHostname("");
+                }, `Attached "${hostname.trim()}" (${exposeMode})`)
+              }
+            >
+              <Globe className="h-4 w-4" /> Attach Domain
+            </Button>
+          </div>
+          <div className="divide-y border rounded-lg">
+            {domains.map((d) => (
+              <div key={d.id} className="px-3 py-2.5 flex items-center justify-between text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono">{d.hostname}</span>
+                  <Badge tone="info">{d.expose_mode || "cloudflare_tunnel"}</Badge>
+                  <Badge tone={statusTone(d.tunnel_route_status)}>{d.tunnel_route_status}</Badge>
+                  {d.expose_mode === "direct_https" && d.dns_provider === "manual" && (
+                    <span className="text-xs font-mono text-amber-600 dark:text-amber-400">
+                      A → {d.public_ip || "<public IP>"} (ports 80/443)
+                    </span>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-rose-500"
+                  onClick={() =>
+                    runOp(async () => {
+                      await getBridge().RemoveDomain(d.hostname);
+                    }, `Removed "${d.hostname}"`)
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {tab === "webhook" && (
+        <Card className="p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold flex items-center gap-2">
+                <Webhook className="h-4 w-4 text-indigo-500" /> CI/CD Push Webhooks (GitHub & Azure DevOps)
+              </h2>
+              <p className="text-xs font-mono text-slate-500 mt-1">
+                GitHub: {webhook?.endpoint_path || `/webhooks/github/${app.id}`}
+              </p>
+              <p className="text-xs font-mono text-slate-500">
+                Azure Repos (git.pushed): {webhook?.azure_endpoint_path || `/webhooks/azure/${app.id}`}
+              </p>
+            </div>
+            <Badge tone={webhook?.configured ? "success" : "neutral"}>
+              {webhook?.configured ? "Configured" : "Not configured"}
+            </Badge>
+          </div>
+
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <Label>Optional Public Webhook Hostname (routed to isolated :9091)</Label>
+              <Input value={whHost} onChange={(e) => setWhHost(e.target.value)} placeholder="hooks.example.com" />
+            </div>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                runOp(async () => {
+                  const res = await getBridge().ConfigureWebhook(app.name, {
+                    auto_deploy: true,
+                    webhook_hostname: whHost.trim(),
+                  });
+                  setNewWebhookSecret(res);
+                }, "Webhook secret generated & auto-deploy enabled")
+              }
+            >
+              Configure / Rotate Secret
+            </Button>
+          </div>
+
+          {newWebhookSecret && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs font-mono space-y-1">
+              <div className="font-semibold text-amber-600 dark:text-amber-300">
+                Save this Webhook Secret (shown once):
+              </div>
+              <div className="break-all select-all">{newWebhookSecret.webhook_secret}</div>
+              <div className="font-sans text-slate-600 dark:text-slate-300 pt-1">
+                • <strong>GitHub</strong>: paste as Webhook Secret on <code className="font-mono">{newWebhookSecret.endpoint_path}</code>.<br />
+                • <strong>Azure DevOps Service Hooks</strong>: create Web Hook on <em>Code pushed</em> pointing to <code className="font-mono">{newWebhookSecret.azure_endpoint_path}</code> and paste this secret as <strong>Basic authentication password</strong> (or header <code className="font-mono">X-Orbix-Webhook-Token</code>).
+              </div>
+            </div>
+          )}
+
+          {webhook && webhook.recent_events.length > 0 && (
+            <div className="divide-y border rounded-lg text-xs">
+              {webhook.recent_events.map((ev) => (
+                <div key={ev.id} className="px-3 py-2 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Badge tone={statusTone(ev.status)}>{ev.status}</Badge>
+                    <span className="font-mono">{ev.event_type}</span>
+                    {ev.branch && <span className="text-slate-500">({ev.branch})</span>}
+                    <span className="text-slate-500">{ev.reason}</span>
+                  </div>
+                  <span className="text-slate-400 font-mono">{new Date(ev.received_at).toLocaleTimeString()}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+export function DeploymentsView({
+  apps,
+  notify,
+}: {
+  apps: ApplicationDTO[];
+  notify: (msg: string, type?: "ok" | "err") => void;
+}) {
+  const [selected, setSelected] = useState(apps[0]?.name || "");
+  const [items, setItems] = useState<DeploymentDTO[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = async (appName: string) => {
+    if (!appName) return;
+    try {
+      const res = await getBridge().ListDeployments(appName, 30);
+      setItems(res.items || []);
+    } catch (e) {
+      notify(String(e), "err");
+    }
+  };
+
+  useEffect(() => {
+    if (!selected && apps[0]) setSelected(apps[0].name);
+  }, [apps]);
+
+  useEffect(() => {
+    if (selected) load(selected);
+  }, [selected]);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-semibold tracking-tight">Deployments</h1>
+        <div className="flex gap-2 items-center">
+          <Select value={selected} onChange={(e) => setSelected(e.target.value)} className="w-56">
+            {apps.map((a) => (
+              <option key={a.id} value={a.name}>
+                {a.name}
+              </option>
+            ))}
+          </Select>
+          <Button
+            disabled={busy || !selected}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await getBridge().DeployApp(selected);
+                notify(`Deployed "${selected}"`);
+                await load(selected);
+              } catch (e) {
+                notify(String(e), "err");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Rocket className="h-4 w-4" /> Deploy Now
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={busy || !selected}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await getBridge().RollbackApp(selected, "");
+                notify(`Rolled back "${selected}" to previous release`);
+                await load(selected);
+              } catch (e) {
+                notify(String(e), "err");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <RotateCcw className="h-4 w-4" /> Rollback Previous
+          </Button>
+        </div>
+      </div>
+
+      <Card className="overflow-hidden">
+        <table className="w-full text-sm text-left">
+          <thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase text-slate-500 border-b">
+            <tr>
+              <th className="px-4 py-3">Seq</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Trigger</th>
+              <th className="px-4 py-3">Commit</th>
+              <th className="px-4 py-3">Port</th>
+              <th className="px-4 py-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {items.map((d) => (
+              <tr key={d.id}>
+                <td className="px-4 py-2.5 font-mono text-xs">#{d.sequence_num}</td>
+                <td className="px-4 py-2.5">
+                  <Badge tone={statusTone(d.status)}>{d.status}</Badge>
+                </td>
+                <td className="px-4 py-2.5 text-xs">{d.trigger_type}</td>
+                <td className="px-4 py-2.5 font-mono text-xs">
+                  {d.commit_sha ? d.commit_sha.slice(0, 8) : "-"} — {d.commit_message}
+                </td>
+                <td className="px-4 py-2.5 font-mono text-xs">{d.assigned_port || "-"}</td>
+                <td className="px-4 py-2.5 text-right">
+                  {!["succeeded", "failed", "cancelled", "rolled_back"].includes(d.status) && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={async () => {
+                        await getBridge().CancelDeployment(d.id);
+                        await load(selected);
+                      }}
+                    >
+                      <XCircle className="h-3.5 w-3.5" /> Cancel
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
+
+export function LogsView({
+  apps,
+  lockedApp,
+  notify,
+}: {
+  apps: ApplicationDTO[];
+  lockedApp?: string;
+  notify: (msg: string, type?: "ok" | "err") => void;
+}) {
+  const [selected, setSelected] = useState(lockedApp || apps[0]?.name || "");
+  const [streamFilter, setStreamFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [entries, setEntries] = useState<LogEntryDTO[]>([]);
+  const [streaming, setStreaming] = useState(true);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (lockedApp) setSelected(lockedApp);
+    else if (!selected && apps[0]) setSelected(apps[0].name);
+  }, [apps, lockedApp]);
+
+  useEffect(() => {
+    if (!selected) return;
+    setEntries([]);
+    const unsub = subscribeLogs((entry) => {
+      setEntries((prev) => [...prev.slice(-999), entry]);
+    });
+    if (streaming) {
+      getBridge()
+        .StartLogStream(selected, 150)
+        .catch((e) => notify(String(e), "err"));
+    }
+    return () => {
+      unsub();
+      getBridge().StopLogStream().catch(() => {});
+    };
+  }, [selected, streaming]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [entries.length]);
+
+  const filtered = entries.filter(
+    (e) =>
+      (streamFilter === "all" || e.stream === streamFilter) &&
+      (!search || e.message.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <div className="space-y-4">
+      {!lockedApp && <h1 className="text-2xl font-semibold tracking-tight">Live Logs (SSE)</h1>}
+      <div className="flex flex-wrap gap-2 items-center">
+        {!lockedApp && (
+          <Select value={selected} onChange={(e) => setSelected(e.target.value)} className="w-52">
+            {apps.map((a) => (
+              <option key={a.id} value={a.name}>
+                {a.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        <Select value={streamFilter} onChange={(e) => setStreamFilter(e.target.value)} className="w-36">
+          <option value="all">All streams</option>
+          <option value="stdout">stdout</option>
+          <option value="stderr">stderr</option>
+          <option value="deploy">deploy</option>
+          <option value="system">system</option>
+        </Select>
+        <Input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter log lines..."
+          className="w-64"
+        />
+        <Button size="sm" variant="secondary" onClick={() => setStreaming((s) => !s)}>
+          <Terminal className="h-3.5 w-3.5" /> {streaming ? "Pause Stream" : "Resume Stream"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setEntries([])}>
+          Clear
+        </Button>
+      </div>
+
+      <Card className="bg-[#090d16] text-slate-200 font-mono text-xs p-4 h-[460px] overflow-y-auto space-y-1">
+        {filtered.length === 0 ? (
+          <div className="text-slate-500">Waiting for log entries...</div>
+        ) : (
+          filtered.map((e, i) => (
+            <div key={i} className="leading-relaxed break-all">
+              <span className="text-slate-500 mr-2">{new Date(e.timestamp).toLocaleTimeString()}</span>
+              <span
+                className={`mr-2 font-semibold ${
+                  e.stream === "stderr"
+                    ? "text-rose-400"
+                    : e.stream === "deploy"
+                    ? "text-indigo-400"
+                    : "text-emerald-400"
+                }`}
+              >
+                [{e.stream}]
+              </span>
+              <span>{e.message}</span>
+            </div>
+          ))
+        )}
+        <div ref={endRef} />
+      </Card>
+    </div>
+  );
+}

@@ -1,0 +1,27 @@
+version: 1
+
+application:
+  name: python-ai-agent
+  description: Reference FastAPI AI Agent for Orbix Deploy
+
+source:
+  branch: main
+
+runtime:
+  type: python
+
+run:
+  command: "uvicorn main:app --host 127.0.0.1 --port ${PORT}"
+
+healthcheck:
+  path: /health
+  interval: 10s
+  timeout: 5s
+  retries: 3
+
+deployment:
+  strategy: blue-green
+  keep_releases: 3
+
+env:
+  LOG_LEVEL: INFO

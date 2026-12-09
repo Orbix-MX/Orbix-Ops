@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    queries: "internal/adapter/storage/sqlite/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "sqlcgen"
+        out: "internal/adapter/storage/sqlite/sqlcgen"
+        emit_json_tags: false
+        emit_empty_slices: true

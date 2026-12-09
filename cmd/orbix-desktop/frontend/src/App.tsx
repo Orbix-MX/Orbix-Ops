@@ -1,0 +1,287 @@
+import React, { useEffect, useState } from "react";
+import {
+  Activity,
+  Box,
+  Globe,
+  KeyRound,
+  Layers,
+  LayoutDashboard,
+  Moon,
+  PlusCircle,
+  Rocket,
+  Settings,
+  Sun,
+  Terminal,
+} from "lucide-react";
+import {
+  ApplicationDTO,
+  ConnectionInfo,
+  DomainDTO,
+  GoDaddyStatusDTO,
+  RuntimeInfoDTO,
+  SystemInfoResponse,
+  TunnelStatusDTO,
+  getBridge,
+} from "./lib/orbix";
+import { Badge, Button } from "./components/ui";
+import { ApplicationsView, DashboardView, NewAppWizardView } from "./views/DashboardAndApps";
+import { AppDetailView, DeploymentsView, LogsView } from "./views/AppDetailAndDeployments";
+import { DomainsView, EnvSecretsView, MonitoringView, RuntimesView, SettingsView } from "./views/InfraAndSettings";
+
+type Screen =
+  | "dashboard"
+  | "apps"
+  | "wizard"
+  | "app-detail"
+  | "deployments"
+  | "logs"
+  | "domains"
+  | "env"
+  | "runtimes"
+  | "monitoring"
+  | "settings";
+
+export default function App() {
+  const [screen, setScreen] = useState<Screen>("dashboard");
+  const [dark, setDark] = useState(() => localStorage.getItem("orbix-theme") !== "light");
+  const [conn, setConn] = useState<ConnectionInfo | null>(null);
+  const [sysInfo, setSysInfo] = useState<SystemInfoResponse | null>(null);
+  const [apps, setApps] = useState<ApplicationDTO[]>([]);
+  const [domains, setDomains] = useState<DomainDTO[]>([]);
+  const [tunnel, setTunnel] = useState<TunnelStatusDTO | null>(null);
+  const [godaddy, setGodaddy] = useState<GoDaddyStatusDTO | null>(null);
+  const [runtimes, setRuntimes] = useState<RuntimeInfoDTO[]>([]);
+  const [selectedApp, setSelectedApp] = useState<ApplicationDTO | null>(null);
+  const [toast, setToast] = useState<{ msg: string; type: "ok" | "err" } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("orbix-theme", dark ? "dark" : "light");
+  }, [dark]);
+
+  const notify = (msg: string, type: "ok" | "err" = "ok") => {
+    setToast({ msg, type });
+    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 5000);
+  };
+
+  const refreshAll = async () => {
+    try {
+      const api = getBridge();
+      const c = await api.GetConnectionInfo();
+      setConn(c);
+      if (!c.connected) return;
+
+      const [sys, appRes, domRes, tun, gd, rts] = await Promise.all([
+        api.GetSystemInfo(),
+        api.ListApps(),
+        api.ListDomains(""),
+        api.GetTunnelStatus(),
+        api.GetGoDaddyStatus().catch(() => null),
+        api.ListRuntimes(),
+      ]);
+      setSysInfo(sys);
+      setApps(appRes.items || []);
+      setDomains(domRes.items || []);
+      setTunnel(tun);
+      setGodaddy(gd);
+      setRuntimes(rts.items || []);
+
+      if (selectedApp) {
+        const fresh = (appRes.items || []).find((a) => a.id === selectedApp.id);
+        if (fresh) setSelectedApp(fresh);
+      }
+    } catch (e) {
+      setConn({ connected: false, data_dir: "", admin_addr: "127.0.0.1:9090", error: String(e) });
+    }
+  };
+
+  useEffect(() => {
+    refreshAll();
+  }, []);
+
+  const navItems: Array<{ id: Screen; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "apps", label: "Applications", icon: Box },
+    { id: "wizard", label: "New App Wizard", icon: PlusCircle },
+    { id: "deployments", label: "Deployments", icon: Rocket },
+    { id: "logs", label: "Live Logs", icon: Terminal },
+    { id: "domains", label: "Domains", icon: Globe },
+    { id: "env", label: "Env & Secrets", icon: KeyRound },
+    { id: "runtimes", label: "Runtimes", icon: Layers },
+    { id: "monitoring", label: "Monitoring", icon: Activity },
+    { id: "settings", label: "Server Settings", icon: Settings },
+  ];
+
+  return (
+    <div className="flex h-screen overflow-hidden">
+      {/* Sidebar */}
+      <aside className="w-60 shrink-0 border-r bg-white dark:bg-[#0f1624] flex flex-col">
+        <div className="h-14 px-4 border-b flex items-center justify-between">
+          <div className="flex items-center gap-2 font-bold tracking-tight">
+            <div className="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-sm">
+              O
+            </div>
+            <span>Orbix Deploy</span>
+          </div>
+          <button
+            onClick={() => setDark((d) => !d)}
+            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+            title="Toggle Light / Dark mode"
+          >
+            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
+
+        <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = screen === item.id || (screen === "app-detail" && item.id === "apps");
+            return (
+              <button
+                key={item.id}
+                onClick={() => setScreen(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t text-xs space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500">Daemon</span>
+            <Badge tone={conn?.connected ? "success" : "danger"}>
+              {conn?.connected ? "Online" : "Offline"}
+            </Badge>
+          </div>
+          <div className="font-mono text-[11px] text-slate-400 truncate">
+            {conn?.admin_addr || "127.0.0.1:9090"}
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 overflow-y-auto p-6 bg-slate-50 dark:bg-[#0b0f19]">
+        {!conn?.connected && screen !== "settings" && (
+          <div className="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 flex items-center justify-between text-sm">
+            <div>
+              <strong className="text-rose-500">Cannot reach orbixd daemon.</strong>{" "}
+              <span className="text-slate-600 dark:text-slate-300">
+                Ensure <code className="font-mono">orbix init</code> and <code className="font-mono">orbixd serve</code> are running.
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={refreshAll}>
+                Retry
+              </Button>
+              <Button size="sm" onClick={() => setScreen("settings")}>
+                Settings
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {screen === "dashboard" && (
+          <DashboardView
+            sysInfo={sysInfo}
+            apps={apps}
+            domains={domains}
+            tunnel={tunnel}
+            onSelectApp={(a) => {
+              setSelectedApp(a);
+              setScreen("app-detail");
+            }}
+            onNewApp={() => setScreen("wizard")}
+            onRefresh={refreshAll}
+          />
+        )}
+
+        {screen === "apps" && (
+          <ApplicationsView
+            apps={apps}
+            onSelectApp={(a) => {
+              setSelectedApp(a);
+              setScreen("app-detail");
+            }}
+            onNewApp={() => setScreen("wizard")}
+            onRefresh={refreshAll}
+            notify={notify}
+          />
+        )}
+
+        {screen === "wizard" && (
+          <NewAppWizardView
+            onCreated={(created) => {
+              refreshAll();
+              setSelectedApp(created);
+              setScreen("app-detail");
+            }}
+            onCancel={() => setScreen("apps")}
+            notify={notify}
+          />
+        )}
+
+        {screen === "app-detail" && selectedApp && (
+          <AppDetailView
+            app={selectedApp}
+            onBack={() => setScreen("apps")}
+            onRefreshApps={refreshAll}
+            notify={notify}
+          />
+        )}
+
+        {screen === "deployments" && <DeploymentsView apps={apps} notify={notify} />}
+        {screen === "logs" && <LogsView apps={apps} notify={notify} />}
+        {screen === "domains" && (
+          <DomainsView apps={apps} domains={domains} onRefresh={refreshAll} notify={notify} />
+        )}
+        {screen === "env" && <EnvSecretsView apps={apps} notify={notify} />}
+        {screen === "runtimes" && <RuntimesView runtimes={runtimes} onRefresh={refreshAll} />}
+        {screen === "monitoring" && (
+          <MonitoringView sysInfo={sysInfo} apps={apps} onRefreshSystem={refreshAll} />
+        )}
+        {screen === "settings" && (
+          <SettingsView
+            conn={conn}
+            tunnel={tunnel}
+            godaddy={godaddy}
+            onReconnect={async (d, a) => {
+              try {
+                const c = await getBridge().Reconnect(d, a);
+                setConn(c);
+                if (c.connected) {
+                  notify("Connected to orbixd!");
+                  refreshAll();
+                } else {
+                  notify(c.error || "Connection failed", "err");
+                }
+              } catch (e) {
+                notify(String(e), "err");
+              }
+            }}
+            onRefresh={refreshAll}
+            notify={notify}
+          />
+        )}
+
+        {toast && (
+          <div
+            className={`fixed bottom-5 right-5 z-50 max-w-md rounded-xl border px-4 py-3 text-sm shadow-lg ${
+              toast.type === "err"
+                ? "bg-rose-950/95 border-rose-500/50 text-rose-100"
+                : "bg-slate-900/95 border-emerald-500/50 text-slate-100"
+            }`}
+          >
+            {toast.msg}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

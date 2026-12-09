@@ -1,0 +1,218 @@
+package core
+
+import (
+	"net/url"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type RuntimeType string
+
+const (
+	RuntimeAuto   RuntimeType = "auto"
+	RuntimePython RuntimeType = "python"
+	RuntimeGo     RuntimeType = "go"
+)
+
+type DeployStrategy string
+
+const (
+	StrategyBlueGreen DeployStrategy = "blue-green"
+	StrategyRecreate  DeployStrategy = "recreate"
+)
+
+type RestartPolicy string
+
+const (
+	RestartAlways    RestartPolicy = "always"
+	RestartOnFailure RestartPolicy = "on-failure"
+	RestartNever     RestartPolicy = "never"
+)
+
+type DesiredState string
+
+const (
+	DesiredStateRunning DesiredState = "running"
+	DesiredStateStopped DesiredState = "stopped"
+)
+
+var appNameRegexp = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+type HealthCheckConfig struct {
+	Path        string
+	IntervalSec int
+	TimeoutSec  int
+	Retries     int
+}
+
+// Application represents the desired configuration of a managed application.
+// Observed runtime state (live PIDs, real memory usage, health checks) is stored separately.
+type Application struct {
+	ID                 string
+	Name               string
+	Description        string
+	RepoURL            string
+	Branch             string
+	RuntimeType        RuntimeType
+	RuntimeVersion     string
+	WorkingDir         string
+	InstallCmd         string
+	BuildCmd           string
+	StartCmd           string
+	DeployStrategy     DeployStrategy
+	DesiredPort        int
+	HealthCheck        HealthCheckConfig
+	RestartPolicy      RestartPolicy
+	DesiredState       DesiredState
+	ActiveDeploymentID string
+	AutoDeploy         bool
+	KeepReleases       int
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// ApplyDefaults populates safe defaults for unset optional fields.
+func (a *Application) ApplyDefaults() {
+	a.Name = strings.TrimSpace(strings.ToLower(a.Name))
+	a.Description = strings.TrimSpace(a.Description)
+	a.RepoURL = strings.TrimSpace(a.RepoURL)
+	a.Branch = strings.TrimSpace(a.Branch)
+	if a.Branch == "" {
+		a.Branch = "main"
+	}
+	if a.RuntimeType == "" {
+		a.RuntimeType = RuntimeAuto
+	}
+	a.RuntimeVersion = strings.TrimSpace(a.RuntimeVersion)
+	a.WorkingDir = strings.TrimSpace(a.WorkingDir)
+	if a.WorkingDir == "" {
+		a.WorkingDir = "."
+	}
+	if a.DeployStrategy == "" {
+		a.DeployStrategy = StrategyBlueGreen
+	}
+	if a.HealthCheck.Path == "" {
+		a.HealthCheck.Path = "/health"
+	}
+	if a.HealthCheck.IntervalSec == 0 {
+		a.HealthCheck.IntervalSec = 10
+	}
+	if a.HealthCheck.TimeoutSec == 0 {
+		a.HealthCheck.TimeoutSec = 5
+	}
+	if a.HealthCheck.Retries == 0 {
+		a.HealthCheck.Retries = 3
+	}
+	if a.RestartPolicy == "" {
+		a.RestartPolicy = RestartOnFailure
+	}
+	if a.DesiredState == "" {
+		a.DesiredState = DesiredStateStopped
+	}
+	if a.KeepReleases == 0 {
+		a.KeepReleases = 3
+	}
+}
+
+// Validate enforces domain invariants and security boundaries (no creds in repo URL, no path traversal).
+func (a Application) Validate() error {
+	if !appNameRegexp.MatchString(a.Name) {
+		return NewValidationError("name", "must be 1-63 lowercase alphanumeric characters or hyphens, starting and ending with alphanumeric")
+	}
+
+	if err := validateRepoURL(a.RepoURL); err != nil {
+		return err
+	}
+
+	if a.Branch == "" || strings.ContainsAny(a.Branch, " \t\r\n") || strings.HasPrefix(a.Branch, "-") {
+		return NewValidationError("branch", "invalid git branch name")
+	}
+
+	switch a.RuntimeType {
+	case RuntimeAuto, RuntimePython, RuntimeGo:
+	default:
+		return NewValidationError("runtime_type", "must be one of: auto, python, go")
+	}
+
+	if err := validateWorkingDir(a.WorkingDir); err != nil {
+		return err
+	}
+
+	switch a.DeployStrategy {
+	case StrategyBlueGreen, StrategyRecreate:
+	default:
+		return NewValidationError("deploy_strategy", "must be one of: blue-green, recreate")
+	}
+
+	if a.DesiredPort < 0 || a.DesiredPort > 65535 {
+		return NewValidationError("desired_port", "must be 0 (auto) or between 1 and 65535")
+	}
+
+	if !strings.HasPrefix(a.HealthCheck.Path, "/") {
+		return NewValidationError("health_check.path", "must start with '/'")
+	}
+	if a.HealthCheck.IntervalSec <= 0 || a.HealthCheck.IntervalSec > 3600 {
+		return NewValidationError("health_check.interval_sec", "must be between 1 and 3600")
+	}
+	if a.HealthCheck.TimeoutSec <= 0 || a.HealthCheck.TimeoutSec > 300 {
+		return NewValidationError("health_check.timeout_sec", "must be between 1 and 300")
+	}
+	if a.HealthCheck.Retries <= 0 || a.HealthCheck.Retries > 30 {
+		return NewValidationError("health_check.retries", "must be between 1 and 30")
+	}
+
+	switch a.RestartPolicy {
+	case RestartAlways, RestartOnFailure, RestartNever:
+	default:
+		return NewValidationError("restart_policy", "must be one of: always, on-failure, never")
+	}
+
+	switch a.DesiredState {
+	case DesiredStateRunning, DesiredStateStopped:
+	default:
+		return NewValidationError("desired_state", "must be one of: running, stopped")
+	}
+
+	if a.KeepReleases < 1 || a.KeepReleases > 50 {
+		return NewValidationError("keep_releases", "must be between 1 and 50")
+	}
+
+	return nil
+}
+
+func validateRepoURL(raw string) error {
+	if raw == "" {
+		return NewValidationError("repo_url", "is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return NewValidationError("repo_url", "must be a valid URL")
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return NewValidationError("repo_url", "scheme must be https or http")
+	}
+	if u.Host == "" {
+		return NewValidationError("repo_url", "must include a host")
+	}
+	if u.User != nil {
+		return NewValidationError("repo_url", "must not contain embedded credentials; store tokens in Secret Manager")
+	}
+	return nil
+}
+
+func validateWorkingDir(dir string) error {
+	if dir == "" || dir == "." {
+		return nil
+	}
+	normalized := strings.ReplaceAll(dir, "\\", "/")
+	if strings.HasPrefix(normalized, "/") || strings.Contains(normalized, ":") {
+		return NewValidationError("working_dir", "must be a relative path inside the repository")
+	}
+	cleaned := path.Clean(normalized)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return NewValidationError("working_dir", "path traversal outside repository root is forbidden")
+	}
+	return nil
+}
