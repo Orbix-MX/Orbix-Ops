@@ -185,6 +185,19 @@ func (s *EnvService) GetSystemSecret(ctx context.Context, name string) (string, 
 	return s.cipher.Decrypt(sec.Ciphertext, sec.Nonce)
 }
 
+func (s *EnvService) DeleteSystemSecret(ctx context.Context, actor, name string) error {
+	if err := s.repo.DeleteSystemSecretByName(ctx, name); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actor, "system_secret.delete", name, map[string]any{})
+	return nil
+}
+
+func (s *EnvService) HasSystemSecret(ctx context.Context, name string) bool {
+	_, err := s.repo.GetSystemSecretByName(ctx, name)
+	return err == nil
+}
+
 func appGitTokenKey(appID string) string {
 	return "git_token:" + appID
 }

@@ -251,3 +251,24 @@ paths:
       summary: Inspect a specific runtime (python, go)
       responses:
         '200': { description: Runtime info }
+  /api/v1/system/update:
+    get:
+      summary: Inspect cached self-update status, policy, and available release
+      responses:
+        '200': { description: Update status }
+  /api/v1/system/update/check:
+    post:
+      summary: Check GitHub Releases immediately for a newer Orbix Deploy release
+      responses:
+        '200': { description: Fresh update status }
+  /api/v1/system/update/config:
+    put:
+      summary: Update self-update policy (repo, mode, channel, interval, optional encrypted GitHub token)
+      responses:
+        '200': { description: Updated self-update status }
+  /api/v1/system/update/apply:
+    post:
+      summary: Download, SHA-256 verify, stage, and apply an Orbix Deploy release
+      responses:
+        '200': { description: Update applied or staged }
+        '202': { description: Update applied and daemon restart scheduled }

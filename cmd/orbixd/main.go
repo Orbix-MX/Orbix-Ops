@@ -27,6 +27,7 @@ import (
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/storage/sqlite"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/tools"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/tunnel"
+	"github.com/orbix-deploy/orbix-deploy/internal/adapter/updater"
 	"github.com/orbix-deploy/orbix-deploy/internal/api"
 	"github.com/orbix-deploy/orbix-deploy/internal/config"
 	"github.com/orbix-deploy/orbix-deploy/internal/core"
@@ -212,11 +213,21 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Audit:       store,
 		Logger:      logger,
 	})
+	updateSvc := service.NewUpdateService(service.UpdateServiceConfig{
+		Store:   store,
+		Secrets: envSvc,
+		Audit:   store,
+		Fetcher: updater.NewGitHubClient(),
+		Applier: updater.NewApplier(),
+		DataDir: cfg.DataDir,
+		Logger:  logger,
+	})
 
 	// Reconcile state and recover persistent apps, proxy routes, and tunnel on boot.
 	deploySvc.RecoverOnBoot(ctx)
 	networkSvc.StartConfiguredTunnelOnBoot(ctx)
 	jobWorker.Start(ctx)
+	updateSvc.Start(ctx)
 
 	adminAPI := api.NewAdminServer(api.AdminServerDeps{
 		AdminToken: token,
@@ -226,6 +237,7 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Deploy:     deploySvc,
 		Network:    networkSvc,
 		Webhooks:   webhookSvc,
+		Updates:    updateSvc,
 		Runtimes:   runtimeReg,
 		Logs:       logMgr,
 		Logger:     logger,
@@ -278,7 +290,8 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 
 	select {
 	case <-ctx.Done():
-		logger.Info("shutdown signal received; stopping worker, managed applications, proxy, tunnel, and HTTP listeners")
+		logger.Info("shutdown signal received; stopping updater, worker, managed applications, proxy, tunnel, and HTTP listeners")
+		updateSvc.Stop()
 		jobWorker.Stop()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

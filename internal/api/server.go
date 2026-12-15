@@ -28,6 +28,7 @@ type AdminServerDeps struct {
 	Deploy     *service.DeploymentService
 	Network    *service.NetworkService
 	Webhooks   *service.WebhookService
+	Updates    *service.UpdateService
 	Runtimes   *rt.Registry
 	Logs       *logs.Manager
 	Logger     *slog.Logger
@@ -41,6 +42,7 @@ type AdminServer struct {
 	deploy   *service.DeploymentService
 	network  *service.NetworkService
 	webhooks *service.WebhookService
+	updates  *service.UpdateService
 	runtimes *rt.Registry
 	logs     *logs.Manager
 	logger   *slog.Logger
@@ -59,6 +61,7 @@ func NewAdminServer(deps AdminServerDeps) *AdminServer {
 		deploy:   deps.Deploy,
 		network:  deps.Network,
 		webhooks: deps.Webhooks,
+		updates:  deps.Updates,
 		runtimes: deps.Runtimes,
 		logs:     deps.Logs,
 		logger:   logger,
@@ -76,6 +79,12 @@ func NewAdminServer(deps AdminServerDeps) *AdminServer {
 		r.Get("/system/health", s.handleSystemHealth)
 		r.Get("/system/info", s.handleSystemInfo)
 		r.Post("/system/backup", s.handleSystemBackup)
+		r.Route("/system/update", func(r chi.Router) {
+			r.Get("/", s.handleUpdateStatus)
+			r.Post("/check", s.handleUpdateCheck)
+			r.Put("/config", s.handleUpdateConfig)
+			r.Post("/apply", s.handleUpdateApply)
+		})
 
 		r.Route("/apps", func(r chi.Router) {
 			r.Get("/", s.handleListApps)

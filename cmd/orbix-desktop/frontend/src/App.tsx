@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   Activity,
   Box,
+  Download,
   Globe,
   KeyRound,
   Layers,
@@ -16,11 +17,13 @@ import {
 import {
   ApplicationDTO,
   ConnectionInfo,
+  DesktopBuildInfo,
   DomainDTO,
   GoDaddyStatusDTO,
   RuntimeInfoDTO,
   SystemInfoResponse,
   TunnelStatusDTO,
+  UpdateStatusDTO,
   getBridge,
 } from "./lib/orbix";
 import { Badge, Button } from "./components/ui";
@@ -51,6 +54,9 @@ export default function App() {
   const [tunnel, setTunnel] = useState<TunnelStatusDTO | null>(null);
   const [godaddy, setGodaddy] = useState<GoDaddyStatusDTO | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeInfoDTO[]>([]);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusDTO | null>(null);
+  const [desktopBuild, setDesktopBuild] = useState<DesktopBuildInfo | null>(null);
+  const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [selectedApp, setSelectedApp] = useState<ApplicationDTO | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "ok" | "err" } | null>(null);
 
@@ -71,13 +77,15 @@ export default function App() {
       setConn(c);
       if (!c.connected) return;
 
-      const [sys, appRes, domRes, tun, gd, rts] = await Promise.all([
+      const [sys, appRes, domRes, tun, gd, rts, upd, deskBuild] = await Promise.all([
         api.GetSystemInfo(),
         api.ListApps(),
         api.ListDomains(""),
         api.GetTunnelStatus(),
         api.GetGoDaddyStatus().catch(() => null),
         api.ListRuntimes(),
+        api.GetUpdateStatus().catch(() => null),
+        api.GetDesktopBuildInfo().catch(() => null),
       ]);
       setSysInfo(sys);
       setApps(appRes.items || []);
@@ -85,6 +93,8 @@ export default function App() {
       setTunnel(tun);
       setGodaddy(gd);
       setRuntimes(rts.items || []);
+      setUpdateStatus(upd);
+      setDesktopBuild(deskBuild);
 
       if (selectedApp) {
         const fresh = (appRes.items || []).find((a) => a.id === selectedApp.id);
@@ -160,9 +170,25 @@ export default function App() {
               {conn?.connected ? "Online" : "Offline"}
             </Badge>
           </div>
-          <div className="font-mono text-[11px] text-slate-400 truncate">
-            {conn?.admin_addr || "127.0.0.1:9090"}
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[11px] text-slate-400 truncate">
+              {conn?.admin_addr || "127.0.0.1:9090"}
+            </span>
+            {sysInfo?.version && (
+              <span className="font-mono text-[11px] text-slate-500">v{sysInfo.version}</span>
+            )}
           </div>
+          {updateStatus?.update_available && updateStatus.latest && (
+            <button
+              onClick={() => setScreen("settings")}
+              className="w-full mt-1 flex items-center justify-between px-2 py-1 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 text-[11px] font-medium transition-colors"
+            >
+              <span className="flex items-center gap-1">
+                <Download className="h-3 w-3" /> Update v{updateStatus.latest.version}
+              </span>
+              <span>View</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -182,6 +208,31 @@ export default function App() {
               </Button>
               <Button size="sm" onClick={() => setScreen("settings")}>
                 Settings
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {conn?.connected && updateStatus?.update_available && updateStatus.latest && !dismissedUpdateBanner && (
+          <div className="mb-5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div className="flex items-center gap-2.5">
+              <Download className="h-4 w-4 text-indigo-500 shrink-0" />
+              <div>
+                <strong className="text-indigo-600 dark:text-indigo-300">
+                  Orbix Deploy v{updateStatus.latest.version} is available
+                </strong>{" "}
+                <span className="text-slate-600 dark:text-slate-300">
+                  (running v{updateStatus.current_version}). Verified via SHA256SUMS.txt from{" "}
+                  <code className="font-mono text-xs">{updateStatus.policy.repo}</code>.
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={() => setScreen("settings")}>
+                Review &amp; Update
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setDismissedUpdateBanner(true)}>
+                Dismiss
               </Button>
             </div>
           </div>
@@ -251,6 +302,8 @@ export default function App() {
             conn={conn}
             tunnel={tunnel}
             godaddy={godaddy}
+            updateStatus={updateStatus}
+            desktopBuild={desktopBuild}
             onReconnect={async (d, a) => {
               try {
                 const c = await getBridge().Reconnect(d, a);

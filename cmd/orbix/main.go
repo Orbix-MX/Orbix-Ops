@@ -69,6 +69,7 @@ func newRootCmd(opts *cliOptions) *cobra.Command {
 	deploymentsCmd := attachPhase2Commands(root, appsCmd, opts)
 	attachPhase3Commands(root, opts)
 	attachPhase4Commands(root, appsCmd, deploymentsCmd, opts)
+	attachUpdateCommands(root, opts)
 	return root
 }
 
@@ -287,6 +288,9 @@ func newStatusCmd(opts *cliOptions) *cobra.Command {
 			fmt.Printf("  Host Disk:    %.1f%% used (%.2f GiB total)\n", info.DiskUsedPercent, float64(info.DiskTotalBytes)/(1024*1024*1024))
 			for _, g := range info.GPUs {
 				fmt.Printf("  GPU #%d:       %s (%.0f%% util, %d/%d MiB VRAM, %.0f°C)\n", g.Index, g.Name, g.UtilizationPct, g.MemoryUsedMB, g.MemoryTotalMB, g.TemperatureC)
+			}
+			if upd, uerr := cli.UpdateStatus(ctx); uerr == nil && upd.UpdateAvailable && upd.Latest != nil {
+				fmt.Printf("\nUpdate available: v%s (current: %s). Run 'orbix update apply' to upgrade.\n", upd.Latest.Version, info.Version)
 			}
 			return nil
 		},

@@ -97,6 +97,30 @@ func (c *Client) SystemInfo(ctx context.Context) (contracts.SystemInfoResponse, 
 	return out, err
 }
 
+func (c *Client) UpdateStatus(ctx context.Context) (contracts.UpdateStatusDTO, error) {
+	var out contracts.UpdateStatusDTO
+	err := c.doJSON(ctx, c.httpClient, http.MethodGet, "/api/v1/system/update", nil, &out)
+	return out, err
+}
+
+func (c *Client) CheckForUpdates(ctx context.Context) (contracts.UpdateStatusDTO, error) {
+	var out contracts.UpdateStatusDTO
+	err := c.doJSON(ctx, c.httpClient, http.MethodPost, "/api/v1/system/update/check", nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateSelfUpdateConfig(ctx context.Context, req contracts.UpdateConfigRequest) (contracts.UpdateStatusDTO, error) {
+	var out contracts.UpdateStatusDTO
+	err := c.doJSON(ctx, c.httpClient, http.MethodPut, "/api/v1/system/update/config", req, &out)
+	return out, err
+}
+
+func (c *Client) ApplyUpdate(ctx context.Context, req contracts.ApplyUpdateRequest) (contracts.UpdateApplyResponse, error) {
+	var out contracts.UpdateApplyResponse
+	err := c.doJSON(ctx, c.streamClient, http.MethodPost, "/api/v1/system/update/apply", req, &out)
+	return out, err
+}
+
 func (c *Client) ListApps(ctx context.Context) (contracts.ApplicationListResponse, error) {
 	var out contracts.ApplicationListResponse
 	err := c.doJSON(ctx, c.httpClient, http.MethodGet, "/api/v1/apps", nil, &out)

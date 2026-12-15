@@ -47,6 +47,25 @@ func TestDesktopAppBindingsAndDaemonIndependenceOnClose(t *testing.T) {
 				},
 				Total: 2,
 			})
+		case "/api/v1/system/update":
+			_ = json.NewEncoder(w).Encode(contracts.UpdateStatusDTO{
+				CurrentVersion:  "0.1.0",
+				State:           "available",
+				UpdateAvailable: true,
+				ApplyMode:       "in_place",
+				CanSelfApply:    true,
+				Policy: contracts.UpdatePolicyDTO{
+					Repo:             "Orbix-MX/Orbix-Ops",
+					Mode:             "manual",
+					Channel:          "stable",
+					CheckIntervalSec: 21600,
+				},
+				Latest: &contracts.ReleaseInfoDTO{
+					TagName:   "v0.2.0",
+					Version:   "0.2.0",
+					AssetName: "orbix-deploy-0.2.0-windows-amd64.zip",
+				},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -77,6 +96,14 @@ func TestDesktopAppBindingsAndDaemonIndependenceOnClose(t *testing.T) {
 	rts, err := app.ListRuntimes()
 	if err != nil || rts.Total != 2 {
 		t.Fatalf("unexpected ListRuntimes: %+v err=%v", rts, err)
+	}
+
+	upd, err := app.GetUpdateStatus()
+	if err != nil || !upd.UpdateAvailable || upd.Latest == nil || upd.Latest.Version != "0.2.0" {
+		t.Fatalf("unexpected GetUpdateStatus: %+v err=%v", upd, err)
+	}
+	if build := app.GetDesktopBuildInfo(); build.Version == "" {
+		t.Fatalf("expected non-empty desktop build version: %+v", build)
 	}
 
 	// Closing the Desktop UI MUST NOT send any stop/shutdown signal to orbixd!

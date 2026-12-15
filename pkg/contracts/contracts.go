@@ -332,3 +332,72 @@ type BackupResponse struct {
 	SizeBytes int64     `json:"size_bytes"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+type UpdatePolicyDTO struct {
+	Repo             string `json:"repo"`
+	Mode             string `json:"mode"`    // manual | auto | disabled
+	Channel          string `json:"channel"` // stable | prerelease
+	CheckIntervalSec int    `json:"check_interval_sec"`
+}
+
+type ReleaseInfoDTO struct {
+	TagName        string    `json:"tag_name"`
+	Version        string    `json:"version"`
+	Name           string    `json:"name"`
+	Body           string    `json:"body,omitempty"`
+	HTMLURL        string    `json:"html_url,omitempty"`
+	PublishedAt    time.Time `json:"published_at"`
+	Prerelease     bool      `json:"prerelease"`
+	AssetName      string    `json:"asset_name"`
+	AssetSize      int64     `json:"asset_size"`
+	ExpectedSHA256 string    `json:"expected_sha256,omitempty"`
+}
+
+type UpdateStatusDTO struct {
+	CurrentVersion  string          `json:"current_version"`
+	Commit          string          `json:"commit"`
+	OS              string          `json:"os"`
+	Arch            string          `json:"arch"`
+	InstallDir      string          `json:"install_dir,omitempty"`
+	Policy          UpdatePolicyDTO `json:"policy"`
+	TokenConfigured bool            `json:"token_configured"`
+	State           string          `json:"state"`
+	UpdateAvailable bool            `json:"update_available"`
+	Latest          *ReleaseInfoDTO `json:"latest,omitempty"`
+	StagedVersion   string          `json:"staged_version,omitempty"`
+	StagedDir       string          `json:"staged_dir,omitempty"`
+	StagedSHA256    string          `json:"staged_sha256,omitempty"`
+	StagedBinaries  []string        `json:"staged_binaries,omitempty"`
+	ApplyMode       string          `json:"apply_mode"`
+	CanSelfApply    bool            `json:"can_self_apply"`
+	ManualCommand   string          `json:"manual_command,omitempty"`
+	RestartRequired bool            `json:"restart_required"`
+	LastCheckedAt   *time.Time      `json:"last_checked_at,omitempty"`
+	LastAppliedAt   *time.Time      `json:"last_applied_at,omitempty"`
+	LastError       string          `json:"last_error,omitempty"`
+}
+
+type UpdateConfigRequest struct {
+	Repo             *string `json:"repo,omitempty"`
+	Mode             *string `json:"mode,omitempty"`
+	Channel          *string `json:"channel,omitempty"`
+	CheckIntervalSec *int    `json:"check_interval_sec,omitempty"`
+	GitHubToken      *string `json:"github_token,omitempty"`
+	ClearToken       bool    `json:"clear_token,omitempty"`
+}
+
+type ApplyUpdateRequest struct {
+	TargetVersion string `json:"target_version,omitempty"`
+	StageOnly     bool   `json:"stage_only,omitempty"`
+	Restart       *bool  `json:"restart,omitempty"`
+}
+
+type UpdateApplyResponse struct {
+	Status          UpdateStatusDTO `json:"status"`
+	ApplyMode       string          `json:"apply_mode"`
+	InstalledDir    string          `json:"installed_dir,omitempty"`
+	ReplacedFiles   []string        `json:"replaced_files,omitempty"`
+	ManualCommand   string          `json:"manual_command,omitempty"`
+	RestartRequired bool            `json:"restart_required"`
+	RestartIssued   bool            `json:"restart_issued"`
+}

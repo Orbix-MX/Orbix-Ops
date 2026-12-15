@@ -3,9 +3,11 @@ import {
   Activity,
   CheckCircle2,
   Cpu,
+  Download,
   Globe,
   KeyRound,
   Layers,
+  RefreshCw,
   Server,
   ShieldCheck,
   Trash2,
@@ -14,6 +16,7 @@ import {
 import {
   ApplicationDTO,
   ConnectionInfo,
+  DesktopBuildInfo,
   DomainDTO,
   EnvVarDTO,
   GoDaddyStatusDTO,
@@ -21,6 +24,7 @@ import {
   RuntimeInfoDTO,
   SystemInfoResponse,
   TunnelStatusDTO,
+  UpdateStatusDTO,
   formatBytes,
   formatUptime,
   getBridge,
@@ -485,6 +489,8 @@ export function SettingsView({
   conn,
   tunnel,
   godaddy,
+  updateStatus,
+  desktopBuild,
   onReconnect,
   onRefresh,
   notify,
@@ -492,6 +498,8 @@ export function SettingsView({
   conn: ConnectionInfo | null;
   tunnel: TunnelStatusDTO | null;
   godaddy: GoDaddyStatusDTO | null;
+  updateStatus: UpdateStatusDTO | null;
+  desktopBuild: DesktopBuildInfo | null;
   onReconnect: (dataDir: string, adminAddr: string) => void;
   onRefresh: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
@@ -507,6 +515,13 @@ export function SettingsView({
   const [gdKey, setGdKey] = useState("");
   const [gdSecret, setGdSecret] = useState("");
   const [gdPublicIP, setGdPublicIP] = useState(godaddy?.public_ip || godaddy?.detected_ip || "");
+  const [updRepo, setUpdRepo] = useState(updateStatus?.policy?.repo || "Orbix-MX/Orbix-Ops");
+  const [updMode, setUpdMode] = useState(updateStatus?.policy?.mode || "manual");
+  const [updChannel, setUpdChannel] = useState(updateStatus?.policy?.channel || "stable");
+  const [updInterval, setUpdInterval] = useState(String(updateStatus?.policy?.check_interval_sec || 21600));
+  const [updToken, setUpdToken] = useState("");
+  const [updBusy, setUpdBusy] = useState<null | "check" | "save" | "apply">(null);
+  const [desktopRestartReady, setDesktopRestartReady] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -514,6 +529,15 @@ export function SettingsView({
       setGdPublicIP(godaddy.public_ip || godaddy.detected_ip || "");
     }
   }, [godaddy]);
+
+  useEffect(() => {
+    if (updateStatus?.policy) {
+      setUpdRepo(updateStatus.policy.repo);
+      setUpdMode(updateStatus.policy.mode);
+      setUpdChannel(updateStatus.policy.channel);
+      setUpdInterval(String(updateStatus.policy.check_interval_sec));
+    }
+  }, [updateStatus?.policy?.repo, updateStatus?.policy?.mode, updateStatus?.policy?.channel, updateStatus?.policy?.check_interval_sec]);
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -547,6 +571,258 @@ export function SettingsView({
         <Button variant="secondary" onClick={() => onReconnect(dataDir, adminAddr)}>
           Reconnect to orbixd
         </Button>
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <Download className="h-4 w-4 text-indigo-500" /> Self-Update &amp; GitHub Releases
+          </h2>
+          <Badge
+            tone={
+              updateStatus?.state === "error"
+                ? "danger"
+                : updateStatus?.update_available
+                ? "info"
+                : updateStatus?.restart_required
+                ? "warn"
+                : "success"
+            }
+          >
+            {updateStatus?.update_available && updateStatus.latest
+              ? `Update v${updateStatus.latest.version}`
+              : updateStatus?.restart_required
+              ? "Restart Required"
+              : updateStatus?.state || "Idle"}
+          </Badge>
+        </div>
+
+        <p className="text-xs text-slate-500">
+          Downloads signed release archives (<code className="font-mono">.zip</code> / <code className="font-mono">.tar.gz</code>) verified against <code className="font-mono">SHA256SUMS.txt</code> from GitHub Releases for <code className="font-mono">orbixd</code>, <code className="font-mono">orbix</code>, and <code className="font-mono">orbix-desktop</code>.
+        </p>
+
+        <div className="rounded-lg bg-slate-50 dark:bg-slate-900/60 border p-3 text-xs font-mono space-y-1">
+          <div>
+            Daemon: v{updateStatus?.current_version || "?"} ({updateStatus?.os || "-"}/{updateStatus?.arch || "-"}) | Desktop: v{desktopBuild?.version || "?"}
+          </div>
+          <div>
+            Apply Mode: {updateStatus?.apply_mode || "-"} (self_apply={String(Boolean(updateStatus?.can_self_apply))})
+            {updateStatus?.last_checked_at ? ` | Last Check: ${new Date(updateStatus.last_checked_at).toLocaleString()}` : ""}
+          </div>
+          {updateStatus?.latest && (
+            <div>
+              Latest: v{updateStatus.latest.version} ({updateStatus.latest.asset_name}, {formatBytes(updateStatus.latest.asset_size)})
+            </div>
+          )}
+          {updateStatus?.last_error && (
+            <div className="text-rose-500">Error: {updateStatus.last_error}</div>
+          )}
+        </div>
+
+        {updateStatus?.latest?.body && updateStatus.update_available && (
+          <div className="rounded-lg border p-3 text-xs max-h-36 overflow-y-auto whitespace-pre-wrap text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-950/60">
+            {updateStatus.latest.body}
+          </div>
+        )}
+
+        {updateStatus?.manual_command && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1.5">
+            <div className="font-medium text-amber-600 dark:text-amber-300">
+              Install directory is protected. Run this verified upgrade command:
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 font-mono text-[11px] bg-slate-950 text-slate-100 rounded px-2.5 py-1.5 overflow-x-auto">
+                {updateStatus.manual_command}
+              </code>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(updateStatus.manual_command || "");
+                  notify("Upgrade command copied to clipboard");
+                }}
+              >
+                Copy
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            disabled={!conn?.connected || updBusy !== null}
+            onClick={async () => {
+              setUpdBusy("check");
+              try {
+                const st = await getBridge().CheckForUpdates();
+                if (st.update_available && st.latest) {
+                  notify(`Update v${st.latest.version} is available!`);
+                } else {
+                  notify(`Orbix Deploy v${st.current_version} is up to date.`);
+                }
+                onRefresh();
+              } catch (e) {
+                notify(String(e), "err");
+              } finally {
+                setUpdBusy(null);
+              }
+            }}
+          >
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5 inline" />
+            {updBusy === "check" ? "Checking..." : "Check for Updates"}
+          </Button>
+
+          {updateStatus?.update_available && updateStatus.latest && (
+            <Button
+              disabled={!conn?.connected || updBusy !== null}
+              onClick={async () => {
+                setUpdBusy("apply");
+                try {
+                  const res = await getBridge().ApplyUpdate({
+                    target_version: updateStatus.latest?.version,
+                    restart: true,
+                  });
+                  if (res.apply_mode === "staged_manual") {
+                    notify("Release downloaded and SHA-256 verified. Run the manual upgrade command below.");
+                  } else {
+                    const replacedDesktop = (res.replaced_files || []).some((f) =>
+                      f.toLowerCase().includes("orbix-desktop")
+                    );
+                    if (replacedDesktop) {
+                      setDesktopRestartReady(true);
+                    }
+                    notify(
+                      res.restart_issued
+                        ? `Updated to v${res.status.staged_version}! orbixd service is restarting.`
+                        : `Updated binaries to v${res.status.staged_version}. Restart orbixd/desktop to finish.`
+                    );
+                  }
+                  onRefresh();
+                } catch (e) {
+                  notify(String(e), "err");
+                } finally {
+                  setUpdBusy(null);
+                }
+              }}
+            >
+              <Download className="h-3.5 w-3.5 mr-1.5 inline" />
+              {updBusy === "apply"
+                ? "Downloading & Verifying..."
+                : `Download & Apply v${updateStatus.latest.version}`}
+            </Button>
+          )}
+
+          {(desktopRestartReady || updateStatus?.restart_required) && (
+            <Button
+              variant="secondary"
+              disabled={updBusy !== null}
+              onClick={async () => {
+                try {
+                  await getBridge().RestartDesktop();
+                } catch (e) {
+                  notify(String(e), "err");
+                }
+              }}
+            >
+              Restart Desktop Now
+            </Button>
+          )}
+        </div>
+
+        <div className="pt-3 border-t grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <Label>GitHub Repository (owner/repo)</Label>
+            <Input
+              value={updRepo}
+              onChange={(e) => setUpdRepo(e.target.value)}
+              placeholder="Orbix-MX/Orbix-Ops"
+            />
+          </div>
+          <div>
+            <Label>Update Mode</Label>
+            <Select value={updMode} onChange={(e) => setUpdMode(e.target.value)}>
+              <option value="manual">Manual with notifications (Recommended)</option>
+              <option value="auto">Automatic download &amp; apply</option>
+              <option value="disabled">Disabled</option>
+            </Select>
+          </div>
+          <div>
+            <Label>Release Channel</Label>
+            <Select value={updChannel} onChange={(e) => setUpdChannel(e.target.value)}>
+              <option value="stable">Stable releases only</option>
+              <option value="prerelease">Include pre-releases</option>
+            </Select>
+          </div>
+          <div>
+            <Label>Check Interval</Label>
+            <Select value={updInterval} onChange={(e) => setUpdInterval(e.target.value)}>
+              <option value="3600">Every 1 hour</option>
+              <option value="21600">Every 6 hours (Default)</option>
+              <option value="43200">Every 12 hours</option>
+              <option value="86400">Every 24 hours</option>
+            </Select>
+          </div>
+          <div className="md:col-span-2">
+            <Label>
+              Optional GitHub Token {updateStatus?.token_configured ? "(configured — encrypted at rest)" : "(not required for public repo)"}
+            </Label>
+            <Input
+              type="password"
+              value={updToken}
+              onChange={(e) => setUpdToken(e.target.value)}
+              placeholder="Leave blank for public repo, or enter PAT to raise API rate limit / access private fork"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            disabled={!conn?.connected || updBusy !== null}
+            onClick={async () => {
+              setUpdBusy("save");
+              try {
+                await getBridge().UpdateSelfUpdateConfig({
+                  repo: updRepo.trim(),
+                  mode: updMode,
+                  channel: updChannel,
+                  check_interval_sec: Number(updInterval) || 21600,
+                  github_token: updToken.trim() || undefined,
+                });
+                setUpdToken("");
+                notify("Self-update policy saved.");
+                onRefresh();
+              } catch (e) {
+                notify(String(e), "err");
+              } finally {
+                setUpdBusy(null);
+              }
+            }}
+          >
+            {updBusy === "save" ? "Saving..." : "Save Update Policy"}
+          </Button>
+          {updateStatus?.token_configured && (
+            <Button
+              variant="secondary"
+              disabled={!conn?.connected || updBusy !== null}
+              onClick={async () => {
+                setUpdBusy("save");
+                try {
+                  await getBridge().UpdateSelfUpdateConfig({ clear_token: true });
+                  notify("Stored GitHub token removed.");
+                  onRefresh();
+                } catch (e) {
+                  notify(String(e), "err");
+                } finally {
+                  setUpdBusy(null);
+                }
+              }}
+            >
+              Clear Token
+            </Button>
+          )}
+        </div>
       </Card>
 
       <Card className="p-5 space-y-4">

@@ -213,6 +213,83 @@ export interface ConfigureWebhookResponse {
   webhook_hostname?: string;
 }
 
+export interface DesktopBuildInfo {
+  version: string;
+  commit: string;
+  build_date: string;
+  os: string;
+  arch: string;
+}
+
+export interface UpdatePolicyDTO {
+  repo: string;
+  mode: "manual" | "auto" | "disabled" | string;
+  channel: "stable" | "prerelease" | string;
+  check_interval_sec: number;
+}
+
+export interface ReleaseInfoDTO {
+  tag_name: string;
+  version: string;
+  name: string;
+  body?: string;
+  html_url?: string;
+  published_at: string;
+  prerelease: boolean;
+  asset_name: string;
+  asset_size: number;
+  expected_sha256?: string;
+}
+
+export interface UpdateStatusDTO {
+  current_version: string;
+  commit: string;
+  os: string;
+  arch: string;
+  install_dir?: string;
+  policy: UpdatePolicyDTO;
+  token_configured: boolean;
+  state: string;
+  update_available: boolean;
+  latest?: ReleaseInfoDTO;
+  staged_version?: string;
+  staged_dir?: string;
+  staged_sha256?: string;
+  staged_binaries?: string[];
+  apply_mode: string;
+  can_self_apply: boolean;
+  manual_command?: string;
+  restart_required: boolean;
+  last_checked_at?: string;
+  last_applied_at?: string;
+  last_error?: string;
+}
+
+export interface UpdateConfigRequest {
+  repo?: string;
+  mode?: string;
+  channel?: string;
+  check_interval_sec?: number;
+  github_token?: string;
+  clear_token?: boolean;
+}
+
+export interface ApplyUpdateRequest {
+  target_version?: string;
+  stage_only?: boolean;
+  restart?: boolean;
+}
+
+export interface UpdateApplyResponse {
+  status: UpdateStatusDTO;
+  apply_mode: string;
+  installed_dir?: string;
+  replaced_files?: string[];
+  manual_command?: string;
+  restart_required: boolean;
+  restart_issued: boolean;
+}
+
 interface WailsDesktopApp {
   GetConnectionInfo(): Promise<ConnectionInfo>;
   Reconnect(dataDir: string, adminAddr: string): Promise<ConnectionInfo>;
@@ -250,6 +327,12 @@ interface WailsDesktopApp {
   TailLogs(idOrName: string, tail: number): Promise<{ app_id: string; items: LogEntryDTO[] }>;
   StartLogStream(idOrName: string, tail: number): Promise<void>;
   StopLogStream(): Promise<void>;
+  GetDesktopBuildInfo(): Promise<DesktopBuildInfo>;
+  GetUpdateStatus(): Promise<UpdateStatusDTO>;
+  CheckForUpdates(): Promise<UpdateStatusDTO>;
+  UpdateSelfUpdateConfig(req: UpdateConfigRequest): Promise<UpdateStatusDTO>;
+  ApplyUpdate(req: ApplyUpdateRequest): Promise<UpdateApplyResponse>;
+  RestartDesktop(): Promise<void>;
 }
 
 declare global {

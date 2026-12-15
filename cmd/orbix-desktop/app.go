@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -40,6 +42,7 @@ func NewDesktopApp() *DesktopApp {
 
 func (a *DesktopApp) Startup(ctx context.Context) {
 	a.ctx = ctx
+	cleanupDesktopBackups()
 	writeDesktopLog("Startup invoked")
 	a.onLogEvent = func(entry contracts.LogEntryDTO) {
 		if a.ctx != nil {
@@ -518,4 +521,74 @@ func (a *DesktopApp) StopLogStream() {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (a *DesktopApp) GetDesktopBuildInfo() DesktopBuildInfo {
+	return currentDesktopBuildInfo()
+}
+
+func (a *DesktopApp) GetUpdateStatus() (contracts.UpdateStatusDTO, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.UpdateStatusDTO{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.UpdateStatus(ctx)
+}
+
+func (a *DesktopApp) CheckForUpdates() (contracts.UpdateStatusDTO, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.UpdateStatusDTO{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	return cli.CheckForUpdates(ctx)
+}
+
+func (a *DesktopApp) UpdateSelfUpdateConfig(req contracts.UpdateConfigRequest) (contracts.UpdateStatusDTO, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.UpdateStatusDTO{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return cli.UpdateSelfUpdateConfig(ctx, req)
+}
+
+func (a *DesktopApp) ApplyUpdate(req contracts.ApplyUpdateRequest) (contracts.UpdateApplyResponse, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.UpdateApplyResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	res, err := cli.ApplyUpdate(ctx, req)
+	if err != nil {
+		return contracts.UpdateApplyResponse{}, err
+	}
+	if !req.StageOnly && res.Status.StagedDir != "" {
+		if synced, serr := syncDesktopBinaryFromStage(res.Status.StagedDir, res.InstalledDir); serr == nil && synced {
+			res.ReplacedFiles = append(res.ReplacedFiles, "orbix-desktop.exe")
+		}
+	}
+	return res, nil
+}
+
+func (a *DesktopApp) RestartDesktop() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	if err := scheduleDesktopRelaunch(exe); err != nil {
+		return err
+	}
+	if a.ctx != nil {
+		wailsRuntime.Quit(a.ctx)
+	}
+	return nil
 }

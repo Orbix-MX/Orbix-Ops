@@ -33,9 +33,10 @@ try {
 
     Write-Host "==> Building orbix-desktop.exe via Wails v2..."
     Push-Location cmd\orbix-desktop
+    $DesktopLDFlags = "-s -w -X main.Version=$Version -X main.Commit=$Commit -X main.BuildDate=$BuildDate"
     $Wails = Get-Command wails -ErrorAction SilentlyContinue
     if (-not $Wails) { $Wails = Join-Path $env:USERPROFILE "go\bin\wails.exe" }
-    & $Wails build -s -trimpath -o orbix-desktop.exe
+    & $Wails build -s -trimpath -ldflags $DesktopLDFlags -o orbix-desktop.exe
     Pop-Location
     Copy-Item "cmd\orbix-desktop\build\bin\orbix-desktop.exe" "bin\orbix-desktop.exe" -Force
 
