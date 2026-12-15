@@ -48,16 +48,37 @@ jobs:
           node-version: "22"
       - name: Install Wails v2
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
-      - name: Build Windows binaries & archive
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+          }
+      - name: Build Windows binaries, installer & archive
         shell: pwsh
         run: |
           $ver = $env:GITHUB_REF_NAME.TrimStart('v')
-          .\installers\windows\build-release.ps1 -Version $ver
+          .\installers\windows\build-release.ps1 -Version $ver -RequireInstaller
           Compress-Archive -Path bin\orbixd.exe, bin\orbix.exe, bin\orbix-desktop.exe -DestinationPath "dist\orbix-deploy-$ver-windows-amd64.zip" -Force
+          $setupExe = "dist\OrbixDeploy-Setup-$ver-windows-amd64.exe"
+          if (-not (Test-Path $setupExe)) {
+            throw "Expected Windows installer '$setupExe' was not generated."
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-releases
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.exe
 
   publish:
     needs: [build-linux, build-windows]

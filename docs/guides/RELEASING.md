@@ -81,10 +81,11 @@ Al detectar el tag `v*`, el workflow `.github/workflows/release.yml` corre 3 job
      - `orbix-deploy-<VERSION>-linux-amd64.tar.gz`
      - `orbix-deploy-<VERSION>-linux-arm64.tar.gz`
 2. **`build-windows` (`windows-latest`)**:
-   - Ejecuta `installers/windows/build-release.ps1 -Version <VERSION>`:
-     - Compila `orbixd.exe`, `orbix.exe`, el frontend React y `orbix-desktop.exe` (Wails v2) con versión inyectada por `-ldflags`.
-   - Empaqueta los tres ejecutables en:
-     - `orbix-deploy-<VERSION>-windows-amd64.zip`
+   - Asegura **Inno Setup 6 (`ISCC.exe`)** e invoca `installers/windows/build-release.ps1 -Version <VERSION> -RequireInstaller`:
+     - Compila `orbixd.exe`, `orbix.exe`, el frontend React, `orbix-desktop.exe` (Wails v2, con versión inyectada por `-ldflags`) y el instalador gráfico Inno Setup.
+   - Genera y sube ambos artefactos de Windows:
+     - `OrbixDeploy-Setup-<VERSION>-windows-amd64.exe` (instalador gráfico para instalaciones nuevas)
+     - `orbix-deploy-<VERSION>-windows-amd64.zip` (paquete consumido por el auto-updater)
 3. **`publish` (`ubuntu-latest`)**:
    - Descarga todos los artefactos y genera `SHA256SUMS.txt` (`sha256sum * > SHA256SUMS.txt`).
    - Crea el GitHub Release en `Orbix-MX/Orbix-Ops` adjuntando los archivos y generando las notas de versión automáticamente.
@@ -129,10 +130,10 @@ Espera hasta ver `status: completed` y `conclusion: success`.
 
 ## 7. Build local opcional con instalador Windows (`.exe`)
 
-Si además necesitas distribuir el instalador gráfico de Windows (`OrbixDeploy-Setup-<VERSION>-windows-amd64.exe`) con Inno Setup 6 instalado localmente:
+El instalador `OrbixDeploy-Setup-<VERSION>-windows-amd64.exe` ya se compila y publica automáticamente en cada GitHub Release (incluyendo su hash en `SHA256SUMS.txt`). Si necesitas generarlo localmente (requiere Inno Setup 6):
 
 ```powershell
-.\installers\windows\build-release.ps1 -Version 0.2.1
+.\installers\windows\build-release.ps1 -Version 0.2.1 -RequireInstaller
 ```
 
-El instalador se genera en `dist\OrbixDeploy-Setup-0.2.1-windows-amd64.exe` y puede adjuntarse manualmente al Release en GitHub si lo deseas (el servicio de auto-actualización usa los archivos `.zip`, `.tar.gz` y `SHA256SUMS.txt` generados por CI).
+El instalador se genera en `dist\OrbixDeploy-Setup-0.2.1-windows-amd64.exe`.

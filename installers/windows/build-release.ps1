@@ -4,7 +4,8 @@ Builds all Orbix Deploy Windows release binaries (orbixd, orbix, orbix-desktop)
 and optionally compiles the Inno Setup installer if ISCC.exe is installed.
 #>
 param(
-    [string]$Version = "0.1.0"
+    [string]$Version = "0.1.0",
+    [switch]$RequireInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,6 +58,8 @@ try {
         Write-Host "==> Compiling Windows Inno Setup Installer via $IsccPath..."
         & $IsccPath "/DMyAppVersion=$Version" "installers\windows\orbix-deploy.iss"
         if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+    } elseif ($RequireInstaller) {
+        throw "Inno Setup (ISCC.exe) not found and -RequireInstaller was specified."
     } else {
         Write-Host "==> Inno Setup (ISCC.exe) not found; skipped .exe installer compilation. Binaries ready in bin\"
     }
