@@ -1,0 +1,197 @@
+# Guía de Instalación y Uso en Ubuntu — Orbix Deploy
+
+Esta guía cubre la instalación de **Orbix Deploy** en Ubuntu (AMD64 y ARM64), cómo usar la interfaz gráfica (`orbix-desktop`) desde Ubuntu Desktop o de forma remota vía túnel SSH, y cómo crear, desplegar y operar aplicaciones mediante el CLI `orbix`.
+
+---
+
+## 1. Instalación del daemon (`orbixd`) y CLI (`orbix`)
+
+### Opción A (Recomendada): Desde GitHub Releases (sin instalar Go)
+
+1. Instalar prerrequisitos:
+```bash
+sudo apt-get update && sudo apt-get install -y git curl ca-certificates
+```
+
+2. Definir la versión a instalar y detectar arquitectura (`amd64` o `arm64`):
+```bash
+VERSION="0.2.1"
+ARCH=$(dpkg --print-architecture)
+```
+
+3. Descargar el paquete y verificar su integridad con `SHA256SUMS.txt`:
+```bash
+curl -fsSLO "https://github.com/Orbix-MX/Orbix-Ops/releases/download/v${VERSION}/orbix-deploy-${VERSION}-linux-${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/Orbix-MX/Orbix-Ops/releases/download/v${VERSION}/SHA256SUMS.txt"
+sha256sum --ignore-missing -c SHA256SUMS.txt
+```
+
+4. Extraer e instalar binarios y servicio `systemd`:
+```bash
+tar -xzf "orbix-deploy-${VERSION}-linux-${ARCH}.tar.gz"
+cd "orbix-deploy-${VERSION}-linux-${ARCH}"
+sudo bash ./install.sh .
+```
+
+5. Verificar estado del daemon:
+```bash
+systemctl status orbixd
+sudo -u orbix ORBIX_DATA_DIR=/var/lib/orbix orbix status
+```
+
+#### Acceso directo al CLI `orbix` con tu usuario
+Para ejecutar `orbix` sin anteponer `sudo -u orbix`:
+```bash
+sudo usermod -aG orbix "$USER"
+```
+Cierra y vuelve a abrir tu sesión SSH/terminal y añade a `~/.bashrc`:
+```bash
+export ORBIX_DATA_DIR=/var/lib/orbix
+```
+
+### Opción B: Compilar desde código fuente
+```bash
+git clone https://github.com/Orbix-MX/Orbix-Ops.git
+cd Orbix-Ops
+go build -o bin/orbixd ./cmd/orbixd
+go build -o bin/orbix ./cmd/orbix
+sudo bash installers/linux/install.sh ./bin
+```
+
+---
+
+## 2. Crear y desplegar una aplicación
+
+### Paso 1: Registrar la aplicación
+
+**Desde un repositorio Git (GitHub / Azure DevOps):**
+```bash
+orbix apps create \
+  --name mi-app \
+  --repo https://github.com/org/repo \
+  --branch main \
+  --runtime auto \
+  --health-path /health
+```
+
+Si el repositorio es privado, guarda el PAT cifrado por aplicación:
+```bash
+orbix apps set-git-token mi-app "<TU_GIT_PAT>"
+```
+
+**Desde una carpeta local del servidor (sin Git):**
+```bash
+orbix apps create \
+  --name mi-app \
+  --local-path /srv/mi-app \
+  --runtime auto \
+  --health-path /health
+```
+> **Permisos:** `orbixd` corre bajo el usuario de sistema `orbix`, por lo que necesita permiso de lectura sobre la carpeta local (evita carpetas `0700` como `/root` o `/home/<usuario>` sin acceso para el grupo `orbix`).
+
+Flags opcionales útiles en `orbix apps create`:
+- `--runtime`: `auto` (detecta Python/Go), `python` o `go`
+- `--runtime-version`: versión fija (ej. `3.12`)
+- `--working-dir`: subdirectorio relativo dentro del proyecto
+- `--install-cmd`, `--build-cmd`, `--start-cmd`: comandos personalizados si no usas `orbix.yaml`
+- `--port`: puerto interno fijo (`0` asigna uno automáticamente en la variable `PORT`)
+- `--strategy`: `blue-green` (por defecto) o `recreate`
+- `--auto-deploy`: habilita despliegues automáticos por webhook (solo apps `git`)
+
+### Paso 2: Variables de entorno y secretos (opcional)
+```bash
+orbix env set mi-app APP_ENV=production
+orbix secrets set mi-app API_KEY="tu-secreto-aqui"
+orbix env list mi-app
+```
+
+### Paso 3: Desplegar
+```bash
+orbix deploy mi-app
+```
+
+### Paso 4: Inspeccionar, ver logs y métricas
+```bash
+orbix apps list
+orbix apps inspect mi-app
+orbix logs mi-app --follow
+orbix metrics mi-app
+```
+
+### Paso 5: Exponer con dominio HTTPS (opcional)
+- **Cloudflare Tunnel** (configurado previamente con `orbix tunnel setup`):
+  ```bash
+  orbix domains add mi-app app.tudominio.com
+  ```
+- **Direct HTTPS (Let's Encrypt con GoDaddy o DNS externo)** — requiere puertos `80`/`443` abiertos:
+  ```bash
+  orbix domains add mi-app app.tudominio.com --mode direct_https
+  ```
+- **Solo local en Caddy (`127.0.0.1:20180`)**:
+  ```bash
+  orbix domains add mi-app mi-app.local --mode local_only
+  ```
+
+### Ciclo de vida y rollback
+```bash
+orbix restart mi-app
+orbix stop mi-app
+orbix start mi-app
+orbix deployments list mi-app
+orbix deployments rollback mi-app
+```
+
+---
+
+## 3. Usar la interfaz gráfica / Wizard (`orbix-desktop`)
+
+Los tarballs de Linux incluyen `orbixd` y `orbix`. Para usar el panel gráfico y el *New App Wizard* tienes dos alternativas:
+
+### En Ubuntu Server (headless) — conectar `orbix-desktop.exe` desde Windows por túnel SSH
+1. Abre un túnel SSH desde Windows hacia el loopback del Admin API del servidor Ubuntu:
+   ```powershell
+   ssh -L 19090:127.0.0.1:9090 usuario@IP_DEL_UBUNTU
+   ```
+2. Copia `/var/lib/orbix/admin.token` a una carpeta local en Windows (p. ej. `C:\Temp\orbix-ubuntu\admin.token`).
+3. En `orbix-desktop.exe` → **Server Settings**, configura:
+   - **Data Directory**: `C:\Temp\orbix-ubuntu`
+   - **Admin API Loopback Address**: `127.0.0.1:19090`
+
+### En Ubuntu Desktop — compilar `orbix-desktop` nativo con Wails v2
+1. Instalar dependencias del sistema (en Ubuntu 22.04 usa `libwebkit2gtk-4.0-dev` y omite `-tags webkit2_41`):
+   ```bash
+   sudo apt-get update && sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+   ```
+2. Instalar Wails v2 (requiere Go y Node 22):
+   ```bash
+   go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+   ```
+3. Compilar frontend y ejecutable:
+   ```bash
+   cd Orbix-Ops/cmd/orbix-desktop/frontend && npm ci && npm run build
+   cd .. && wails build -tags webkit2_41 -s -trimpath -o orbix-desktop
+   ```
+4. Ejecutar conectado al daemon local:
+   ```bash
+   ORBIX_DATA_DIR=/var/lib/orbix ./build/bin/orbix-desktop
+   ```
+
+---
+
+## 4. Actualizaciones y desinstalación en Ubuntu
+
+### Auto-actualización (modo híbrido seguro)
+```bash
+orbix update check
+orbix update apply --yes
+```
+Como `orbixd.service` está endurecido con `ProtectSystem=strict`, el daemon descarga, verifica `SHA256SUMS.txt` y extrae los binarios en `/var/lib/orbix/updates/staged/<version>/`, imprimiendo el comando exacto para completar el reemplazo sin tocar datos:
+```bash
+sudo bash "/var/lib/orbix/updates/staged/<version>/install.sh" "/var/lib/orbix/updates/staged/<version>"
+```
+
+### Desinstalar sin borrar datos
+```bash
+sudo bash uninstall.sh
+```
+*(Solo añade `--purge` si deseas eliminar definitivamente `/var/lib/orbix`.)*
