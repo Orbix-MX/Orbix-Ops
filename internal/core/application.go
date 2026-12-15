@@ -3,9 +3,17 @@ package core
 import (
 	"net/url"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+)
+
+type SourceType string
+
+const (
+	SourceGit   SourceType = "git"
+	SourceLocal SourceType = "local"
 )
 
 type RuntimeType string
@@ -53,6 +61,8 @@ type Application struct {
 	ID                 string
 	Name               string
 	Description        string
+	SourceType         SourceType
+	LocalPath          string
 	RepoURL            string
 	Branch             string
 	RuntimeType        RuntimeType
@@ -77,10 +87,28 @@ type Application struct {
 func (a *Application) ApplyDefaults() {
 	a.Name = strings.TrimSpace(strings.ToLower(a.Name))
 	a.Description = strings.TrimSpace(a.Description)
+	a.SourceType = SourceType(strings.TrimSpace(strings.ToLower(string(a.SourceType))))
+	a.LocalPath = strings.TrimSpace(a.LocalPath)
 	a.RepoURL = strings.TrimSpace(a.RepoURL)
 	a.Branch = strings.TrimSpace(a.Branch)
-	if a.Branch == "" {
-		a.Branch = "main"
+
+	if a.SourceType == "" {
+		if a.LocalPath != "" && a.RepoURL == "" {
+			a.SourceType = SourceLocal
+		} else {
+			a.SourceType = SourceGit
+		}
+	}
+
+	if a.SourceType == SourceLocal {
+		if a.LocalPath != "" {
+			a.LocalPath = filepath.Clean(a.LocalPath)
+		}
+		a.Branch = ""
+	} else if a.SourceType == SourceGit {
+		if a.Branch == "" {
+			a.Branch = "main"
+		}
 	}
 	if a.RuntimeType == "" {
 		a.RuntimeType = RuntimeAuto
@@ -116,18 +144,40 @@ func (a *Application) ApplyDefaults() {
 	}
 }
 
+// IsLocalSource reports whether the application deploys from a local host folder rather than Git.
+func (a Application) IsLocalSource() bool {
+	return a.SourceType == SourceLocal
+}
+
 // Validate enforces domain invariants and security boundaries (no creds in repo URL, no path traversal).
 func (a Application) Validate() error {
 	if !appNameRegexp.MatchString(a.Name) {
 		return NewValidationError("name", "must be 1-63 lowercase alphanumeric characters or hyphens, starting and ending with alphanumeric")
 	}
 
-	if err := validateRepoURL(a.RepoURL); err != nil {
-		return err
-	}
-
-	if a.Branch == "" || strings.ContainsAny(a.Branch, " \t\r\n") || strings.HasPrefix(a.Branch, "-") {
-		return NewValidationError("branch", "invalid git branch name")
+	switch a.SourceType {
+	case SourceGit:
+		if err := validateRepoURL(a.RepoURL); err != nil {
+			return err
+		}
+		if a.LocalPath != "" {
+			return NewValidationError("local_path", "must be empty when source_type is git")
+		}
+		if a.Branch == "" || strings.ContainsAny(a.Branch, " \t\r\n") || strings.HasPrefix(a.Branch, "-") {
+			return NewValidationError("branch", "invalid git branch name")
+		}
+	case SourceLocal:
+		if err := validateLocalPath(a.LocalPath); err != nil {
+			return err
+		}
+		if a.RepoURL != "" {
+			return NewValidationError("repo_url", "must be empty when source_type is local")
+		}
+		if a.AutoDeploy {
+			return NewValidationError("auto_deploy", "webhooks and auto_deploy are not supported for local folder applications")
+		}
+	default:
+		return NewValidationError("source_type", "must be one of: git, local")
 	}
 
 	switch a.RuntimeType {
@@ -198,6 +248,19 @@ func validateRepoURL(raw string) error {
 	}
 	if u.User != nil {
 		return NewValidationError("repo_url", "must not contain embedded credentials; store tokens in Secret Manager")
+	}
+	return nil
+}
+
+func validateLocalPath(raw string) error {
+	if raw == "" {
+		return NewValidationError("local_path", "is required when source_type is local")
+	}
+	if strings.ContainsRune(raw, 0) {
+		return NewValidationError("local_path", "contains invalid null character")
+	}
+	if !filepath.IsAbs(raw) {
+		return NewValidationError("local_path", "must be an absolute directory path on the host")
 	}
 	return nil
 }

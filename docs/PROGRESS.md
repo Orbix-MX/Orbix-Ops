@@ -1,5 +1,12 @@
 # Verifiable Progress Log — Orbix Deploy
 
+## 2026-12-14 — Local Folder Deployment Support (No GitHub/Azure Required)
+- **Local Folder Source (`migrations/0006_local_folder_source.sql`, `internal/core/application.go`, `internal/adapter/source/local.go`)**:
+  - Added `source_type` (`git` | `local`) and `local_path` across SQLite, `sqlc`, domain core, Admin API (`/api/v1/apps`), OpenAPI contracts, CLI (`orbix apps create --local-path`), and `orbix-desktop` (New App Wizard with native folder picker `SelectDirectory`, Applications list, Dashboard, and App Details).
+  - Local folder deployments copy immutable release snapshots into `<releasesDir>/<appID>/rNNNN-xxxx` (excluding `.git`, `.venv`, `venv`, `__pycache__`, caches, and external symlinks) with deterministic SHA-256 snapshot fingerprints, preserving `blue-green`, `recreate`, health checks, and `rollback`.
+  - GitHub/Azure configurations and functions (repo URL, branch, private Git PAT endpoints/UI, CI/CD webhooks, and `auto_deploy`) are omitted in UI/CLI and rejected/disabled at the service layer for `local` applications.
+  - Verified with unit tests (`internal/core`, `internal/adapter/source`), full E2E integration test (`internal/api/local_deploy_test.go`), desktop Go tests, and frontend TypeScript/Vite build.
+
 ## 2026-12-09 — Post-MVP Enhancements: Azure Repos & Dual External DNS (GoDaddy + Cloudflare)
 - **GoDaddy DNS & Direct HTTPS (`migrations/0005_phase7_direct_https_godaddy.sql`, `internal/adapter/dns/godaddy/`, `internal/adapter/proxy/caddy/manager.go`)**:
   - Added three domain exposure modes (`cloudflare_tunnel`, `direct_https`, `local_only`) across SQLite, domain core, Admin API (`/api/v1/dns/godaddy/setup`, `/api/v1/dns/godaddy/status`, `/api/v1/domains`), SDK, CLI (`orbix dns godaddy setup|status`, `orbix domains add --mode`), and `orbix-desktop` (Settings, Domains, App Details, New App Wizard).

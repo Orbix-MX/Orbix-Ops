@@ -55,8 +55,10 @@ export interface ApplicationDTO {
   id: string;
   name: string;
   description: string;
-  repo_url: string;
-  branch: string;
+  source_type?: "git" | "local" | string;
+  local_path?: string;
+  repo_url?: string;
+  branch?: string;
   runtime_type: string;
   runtime_version: string;
   working_dir: string;
@@ -78,7 +80,9 @@ export interface ApplicationDTO {
 export interface CreateApplicationRequest {
   name: string;
   description?: string;
-  repo_url: string;
+  source_type?: "git" | "local";
+  local_path?: string;
+  repo_url?: string;
   branch?: string;
   runtime_type?: string;
   runtime_version?: string;
@@ -217,6 +221,7 @@ interface WailsDesktopApp {
   ListRuntimes(): Promise<{ items: RuntimeInfoDTO[]; total: number }>;
   ListApps(): Promise<{ items: ApplicationDTO[]; total: number }>;
   GetApp(idOrName: string): Promise<ApplicationDTO>;
+  SelectDirectory(title: string): Promise<string>;
   CreateApp(req: CreateApplicationRequest): Promise<ApplicationDTO>;
   DeleteApp(idOrName: string): Promise<void>;
   DeployApp(idOrName: string): Promise<DeploymentDTO>;

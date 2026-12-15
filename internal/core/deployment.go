@@ -36,7 +36,7 @@ var allowedDeploymentTransitions = map[DeploymentStatus][]DeploymentStatus{
 		DeploymentPreparing, DeploymentCancelled, DeploymentFailed,
 	},
 	DeploymentPreparing: {
-		DeploymentCloning, DeploymentStarting, DeploymentFailed, DeploymentCancelled,
+		DeploymentCloning, DeploymentInstalling, DeploymentBuilding, DeploymentStarting, DeploymentFailed, DeploymentCancelled,
 	},
 	DeploymentCloning: {
 		DeploymentInstalling, DeploymentBuilding, DeploymentStarting, DeploymentFailed, DeploymentCancelled,

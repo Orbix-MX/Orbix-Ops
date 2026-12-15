@@ -33,6 +33,8 @@ type Application struct {
 	KeepReleases           int64
 	CreatedAt              string
 	UpdatedAt              string
+	SourceType             string
+	LocalPath              string
 }
 
 type ApplicationDomain struct {

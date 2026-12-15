@@ -248,6 +248,8 @@ func (s *AdminServer) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	app := core.Application{
 		Name:           req.Name,
 		Description:    req.Description,
+		SourceType:     core.SourceType(req.SourceType),
+		LocalPath:      req.LocalPath,
 		RepoURL:        req.RepoURL,
 		Branch:         req.Branch,
 		RuntimeType:    core.RuntimeType(req.RuntimeType),
@@ -299,6 +301,7 @@ func (s *AdminServer) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 
 	patch := service.ApplicationPatch{
 		Description:    req.Description,
+		LocalPath:      req.LocalPath,
 		RepoURL:        req.RepoURL,
 		Branch:         req.Branch,
 		RuntimeVersion: req.RuntimeVersion,
@@ -309,6 +312,10 @@ func (s *AdminServer) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 		DesiredPort:    req.DesiredPort,
 		AutoDeploy:     req.AutoDeploy,
 		KeepReleases:   req.KeepReleases,
+	}
+	if req.SourceType != nil {
+		st := core.SourceType(*req.SourceType)
+		patch.SourceType = &st
 	}
 	if req.RuntimeType != nil {
 		rt := core.RuntimeType(*req.RuntimeType)
@@ -413,10 +420,16 @@ func writeError(w http.ResponseWriter, status int, code, message, field string) 
 }
 
 func toApplicationDTO(app core.Application) contracts.ApplicationDTO {
+	sourceType := string(app.SourceType)
+	if sourceType == "" {
+		sourceType = string(core.SourceGit)
+	}
 	return contracts.ApplicationDTO{
 		ID:             app.ID,
 		Name:           app.Name,
 		Description:    app.Description,
+		SourceType:     sourceType,
+		LocalPath:      app.LocalPath,
 		RepoURL:        app.RepoURL,
 		Branch:         app.Branch,
 		RuntimeType:    string(app.RuntimeType),

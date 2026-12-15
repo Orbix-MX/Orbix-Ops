@@ -1,6 +1,6 @@
 -- name: CreateApplication :one
 INSERT INTO applications (
-    id, name, description, repo_url, branch,
+    id, name, description, source_type, local_path, repo_url, branch,
     runtime_type, runtime_version, working_dir,
     install_cmd, build_cmd, start_cmd,
     deploy_strategy, desired_port,
@@ -8,7 +8,7 @@ INSERT INTO applications (
     restart_policy, desired_state, active_deployment_id,
     auto_deploy, keep_releases, created_at, updated_at
 ) VALUES (
-    ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?,
     ?, ?, ?,
     ?, ?,
@@ -30,6 +30,8 @@ SELECT * FROM applications ORDER BY created_at DESC;
 -- name: UpdateApplication :one
 UPDATE applications
 SET description = ?,
+    source_type = ?,
+    local_path = ?,
     repo_url = ?,
     branch = ?,
     runtime_type = ?,

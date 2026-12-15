@@ -204,6 +204,18 @@ func (a *DesktopApp) GetApp(idOrName string) (contracts.ApplicationDTO, error) {
 	return cli.GetApp(ctx, idOrName)
 }
 
+func (a *DesktopApp) SelectDirectory(title string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("desktop window not initialized")
+	}
+	if title == "" {
+		title = "Select Application Folder"
+	}
+	return wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title: title,
+	})
+}
+
 func (a *DesktopApp) CreateApp(req contracts.CreateApplicationRequest) (contracts.ApplicationDTO, error) {
 	cli, err := a.client()
 	if err != nil {

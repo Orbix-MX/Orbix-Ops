@@ -110,6 +110,9 @@ func (s *WebhookService) Configure(ctx context.Context, actor, appIDOrName, prov
 	if err != nil {
 		return WebhookConfigResult{}, err
 	}
+	if app.IsLocalSource() {
+		return WebhookConfigResult{}, core.NewValidationError("source_type", "CI/CD webhooks are not supported for local folder applications")
+	}
 
 	secret := strings.TrimSpace(providedSecret)
 	if secret == "" {
@@ -165,6 +168,15 @@ func (s *WebhookService) Status(ctx context.Context, appIDOrName string) (Webhoo
 	if err != nil {
 		return WebhookStatusView{}, err
 	}
+	if app.IsLocalSource() {
+		return WebhookStatusView{
+			AppID:        app.ID,
+			AppName:      app.Name,
+			Configured:   false,
+			AutoDeploy:   false,
+			RecentEvents: []core.WebhookEvent{},
+		}, nil
+	}
 
 	configured := false
 	if sec, err := s.envSvc.GetSystemSecret(ctx, webhookSecretKey(app.ID)); err == nil && sec != "" {
@@ -210,6 +222,9 @@ func (s *WebhookService) HandleGitHubDelivery(ctx context.Context, appID, delive
 	app, err := s.apps.Get(ctx, appID)
 	if err != nil {
 		return WebhookDeliveryResult{}, err
+	}
+	if app.IsLocalSource() {
+		return WebhookDeliveryResult{}, ErrUnauthorizedWebhook
 	}
 
 	if deliveryID == "" {
@@ -399,6 +414,9 @@ func (s *WebhookService) HandleAzureDevOpsDelivery(ctx context.Context, appID, a
 	app, err := s.apps.Get(ctx, appID)
 	if err != nil {
 		return WebhookDeliveryResult{}, err
+	}
+	if app.IsLocalSource() {
+		return WebhookDeliveryResult{}, ErrUnauthorizedWebhook
 	}
 
 	secret, err := s.envSvc.GetSystemSecret(ctx, webhookSecretKey(app.ID))

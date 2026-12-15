@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,6 +56,11 @@ func (s *ApplicationService) Create(ctx context.Context, actor string, app core.
 	if err := app.Validate(); err != nil {
 		return core.Application{}, err
 	}
+	if app.IsLocalSource() {
+		if err := validateHostLocalDir(app.LocalPath); err != nil {
+			return core.Application{}, err
+		}
+	}
 
 	created, err := s.repo.CreateApplication(ctx, app)
 	if err != nil {
@@ -62,11 +68,17 @@ func (s *ApplicationService) Create(ctx context.Context, actor string, app core.
 		return core.Application{}, err
 	}
 
-	s.recordAudit(ctx, actor, "application.create", "application", created.ID, core.AuditSuccess, map[string]any{
-		"name":    created.Name,
-		"runtime": created.RuntimeType,
-		"branch":  created.Branch,
-	})
+	auditMeta := map[string]any{
+		"name":        created.Name,
+		"source_type": created.SourceType,
+		"runtime":     created.RuntimeType,
+	}
+	if created.IsLocalSource() {
+		auditMeta["local_path"] = created.LocalPath
+	} else {
+		auditMeta["branch"] = created.Branch
+	}
+	s.recordAudit(ctx, actor, "application.create", "application", created.ID, core.AuditSuccess, auditMeta)
 	return created, nil
 }
 
@@ -88,6 +100,8 @@ func (s *ApplicationService) List(ctx context.Context) ([]core.Application, erro
 
 type ApplicationPatch struct {
 	Description    *string
+	SourceType     *core.SourceType
+	LocalPath      *string
 	RepoURL        *string
 	Branch         *string
 	RuntimeType    *core.RuntimeType
@@ -112,6 +126,19 @@ func (s *ApplicationService) Update(ctx context.Context, actor, idOrName string,
 
 	if patch.Description != nil {
 		existing.Description = *patch.Description
+	}
+	if patch.SourceType != nil {
+		existing.SourceType = *patch.SourceType
+		if *patch.SourceType == core.SourceLocal {
+			existing.RepoURL = ""
+			existing.Branch = ""
+			existing.AutoDeploy = false
+		} else if *patch.SourceType == core.SourceGit {
+			existing.LocalPath = ""
+		}
+	}
+	if patch.LocalPath != nil {
+		existing.LocalPath = *patch.LocalPath
 	}
 	if patch.RepoURL != nil {
 		existing.RepoURL = *patch.RepoURL
@@ -160,6 +187,11 @@ func (s *ApplicationService) Update(ctx context.Context, actor, idOrName string,
 	if err := existing.Validate(); err != nil {
 		return core.Application{}, err
 	}
+	if existing.IsLocalSource() {
+		if err := validateHostLocalDir(existing.LocalPath); err != nil {
+			return core.Application{}, err
+		}
+	}
 	existing.UpdatedAt = time.Now().UTC()
 
 	updated, err := s.repo.UpdateApplication(ctx, existing)
@@ -182,6 +214,20 @@ func (s *ApplicationService) Delete(ctx context.Context, actor, idOrName string)
 		return err
 	}
 	s.recordAudit(ctx, actor, "application.delete", "application", existing.ID, core.AuditSuccess, map[string]any{"name": existing.Name})
+	return nil
+}
+
+func validateHostLocalDir(localPath string) error {
+	info, err := os.Stat(localPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return core.NewValidationError("local_path", fmt.Sprintf("directory does not exist on host: %s", localPath))
+		}
+		return core.NewValidationError("local_path", fmt.Sprintf("cannot access directory %s: %v", localPath, err))
+	}
+	if !info.IsDir() {
+		return core.NewValidationError("local_path", fmt.Sprintf("path is not a directory: %s", localPath))
+	}
 	return nil
 }
 

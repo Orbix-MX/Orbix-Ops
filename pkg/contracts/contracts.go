@@ -57,8 +57,10 @@ type ApplicationDTO struct {
 	ID                 string         `json:"id"`
 	Name               string         `json:"name"`
 	Description        string         `json:"description"`
-	RepoURL            string         `json:"repo_url"`
-	Branch             string         `json:"branch"`
+	SourceType         string         `json:"source_type"`
+	LocalPath          string         `json:"local_path,omitempty"`
+	RepoURL            string         `json:"repo_url,omitempty"`
+	Branch             string         `json:"branch,omitempty"`
 	RuntimeType        string         `json:"runtime_type"`
 	RuntimeVersion     string         `json:"runtime_version"`
 	WorkingDir         string         `json:"working_dir"`
@@ -80,7 +82,9 @@ type ApplicationDTO struct {
 type CreateApplicationRequest struct {
 	Name           string          `json:"name"`
 	Description    string          `json:"description,omitempty"`
-	RepoURL        string          `json:"repo_url"`
+	SourceType     string          `json:"source_type,omitempty"`
+	LocalPath      string          `json:"local_path,omitempty"`
+	RepoURL        string          `json:"repo_url,omitempty"`
 	Branch         string          `json:"branch,omitempty"`
 	RuntimeType    string          `json:"runtime_type,omitempty"`
 	RuntimeVersion string          `json:"runtime_version,omitempty"`
@@ -98,6 +102,8 @@ type CreateApplicationRequest struct {
 
 type UpdateApplicationRequest struct {
 	Description    *string         `json:"description,omitempty"`
+	SourceType     *string         `json:"source_type,omitempty"`
+	LocalPath      *string         `json:"local_path,omitempty"`
 	RepoURL        *string         `json:"repo_url,omitempty"`
 	Branch         *string         `json:"branch,omitempty"`
 	RuntimeType    *string         `json:"runtime_type,omitempty"`

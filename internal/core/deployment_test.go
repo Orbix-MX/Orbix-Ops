@@ -55,4 +55,20 @@ func TestDeploymentStateMachine(t *testing.T) {
 	if err := bad.TransitionTo(core.DeploymentSucceeded, now); !errors.Is(err, core.ErrInvalidTransition) {
 		t.Fatalf("expected ErrInvalidTransition for queued->succeeded, got %v", err)
 	}
+
+	// Local folder deployment path: preparing -> installing directly without cloning.
+	localDep := core.Deployment{Status: core.DeploymentQueued}
+	for _, next := range []core.DeploymentStatus{
+		core.DeploymentPreparing,
+		core.DeploymentInstalling,
+		core.DeploymentBuilding,
+		core.DeploymentStarting,
+		core.DeploymentCheckingHealth,
+		core.DeploymentPromoting,
+		core.DeploymentSucceeded,
+	} {
+		if err := localDep.TransitionTo(next, now); err != nil {
+			t.Fatalf("unexpected error on local path transition to %s: %v", next, err)
+		}
+	}
 }

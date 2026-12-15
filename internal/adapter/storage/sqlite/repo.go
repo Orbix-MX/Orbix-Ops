@@ -30,10 +30,16 @@ func (s *Store) Ping(ctx context.Context) error {
 }
 
 func (s *Store) CreateApplication(ctx context.Context, app core.Application) (core.Application, error) {
+	sourceType := string(app.SourceType)
+	if sourceType == "" {
+		sourceType = string(core.SourceGit)
+	}
 	row, err := s.q.CreateApplication(ctx, sqlcgen.CreateApplicationParams{
 		ID:                     app.ID,
 		Name:                   app.Name,
 		Description:            app.Description,
+		SourceType:             sourceType,
+		LocalPath:              app.LocalPath,
 		RepoUrl:                app.RepoURL,
 		Branch:                 app.Branch,
 		RuntimeType:            string(app.RuntimeType),
@@ -95,8 +101,14 @@ func (s *Store) ListApplications(ctx context.Context) ([]core.Application, error
 }
 
 func (s *Store) UpdateApplication(ctx context.Context, app core.Application) (core.Application, error) {
+	sourceType := string(app.SourceType)
+	if sourceType == "" {
+		sourceType = string(core.SourceGit)
+	}
 	row, err := s.q.UpdateApplication(ctx, sqlcgen.UpdateApplicationParams{
 		Description:            app.Description,
+		SourceType:             sourceType,
+		LocalPath:              app.LocalPath,
 		RepoUrl:                app.RepoURL,
 		Branch:                 app.Branch,
 		RuntimeType:            string(app.RuntimeType),
@@ -202,10 +214,16 @@ func toCoreApplication(r sqlcgen.Application) (core.Application, error) {
 	if err != nil {
 		return core.Application{}, err
 	}
+	sourceType := core.SourceType(r.SourceType)
+	if sourceType == "" {
+		sourceType = core.SourceGit
+	}
 	return core.Application{
 		ID:             r.ID,
 		Name:           r.Name,
 		Description:    r.Description,
+		SourceType:     sourceType,
+		LocalPath:      r.LocalPath,
 		RepoURL:        r.RepoUrl,
 		Branch:         r.Branch,
 		RuntimeType:    core.RuntimeType(r.RuntimeType),

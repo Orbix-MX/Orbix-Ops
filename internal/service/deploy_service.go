@@ -18,6 +18,7 @@ import (
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/logs"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/process"
 	rt "github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime"
+	"github.com/orbix-deploy/orbix-deploy/internal/adapter/source"
 	"github.com/orbix-deploy/orbix-deploy/internal/core"
 )
 
@@ -197,7 +198,7 @@ func (s *DeploymentService) Deploy(ctx context.Context, actor, appIDOrName strin
 		return nil
 	}
 
-	// Stage: Preparing (load env + secrets, register secret redactor BEFORE clone/build!)
+	// Stage: Preparing (load env + secrets, register secret redactor BEFORE acquiring source/build!)
 	if err := transition(core.DeploymentPreparing); err != nil {
 		return failDeploy(err)
 	}
@@ -205,31 +206,52 @@ func (s *DeploymentService) Deploy(ctx context.Context, actor, appIDOrName strin
 	if err != nil {
 		return failDeploy(fmt.Errorf("resolve app environment: %w", err))
 	}
-	gitToken := s.envSvc.ResolveGitToken(ctx, app.ID)
-	if gitToken != "" {
-		secretVals = append(secretVals, gitToken)
+	var gitToken string
+	if !app.IsLocalSource() {
+		gitToken = s.envSvc.ResolveGitToken(ctx, app.ID)
+		if gitToken != "" {
+			secretVals = append(secretVals, gitToken)
+		}
 	}
 	s.logMgr.RegisterSecrets(app.ID, secretVals)
 
-	// Stage: Cloning
-	if err := transition(core.DeploymentCloning); err != nil {
-		return failDeploy(err)
+	if app.IsLocalSource() {
+		// Local folder deployment: copy an immutable snapshot directly into releaseDir,
+		// skipping Git/GitHub/Azure cloning and credentials altogether.
+		snap, err := source.CopyLocalDir(ctx, source.CopyRequest{
+			SourceDir: app.LocalPath,
+			DestDir:   releaseDir,
+			LogWriter: logWriter,
+		})
+		if err != nil {
+			_ = os.RemoveAll(releaseDir)
+			return failDeploy(err)
+		}
+		dep.CommitSHA = snap.Fingerprint
+		dep.CommitMessage = snap.Summary
+		dep, _ = s.repo.UpdateDeployment(ctx, dep)
+		fmt.Fprintf(logWriter, "[deploy] prepared local snapshot %s (%s)\n", snap.Fingerprint, snap.Summary)
+	} else {
+		// Stage: Cloning
+		if err := transition(core.DeploymentCloning); err != nil {
+			return failDeploy(err)
+		}
+		commit, err := s.gitClient.Clone(ctx, git.CloneRequest{
+			RepoURL:   app.RepoURL,
+			Branch:    app.Branch,
+			DestDir:   releaseDir,
+			Token:     gitToken,
+			LogWriter: logWriter,
+		})
+		if err != nil {
+			_ = os.RemoveAll(releaseDir)
+			return failDeploy(err)
+		}
+		dep.CommitSHA = commit.SHA
+		dep.CommitMessage = commit.Message
+		dep, _ = s.repo.UpdateDeployment(ctx, dep)
+		fmt.Fprintf(logWriter, "[deploy] checked out commit %s (%s)\n", shortSHA(commit.SHA), commit.Message)
 	}
-	commit, err := s.gitClient.Clone(ctx, git.CloneRequest{
-		RepoURL:   app.RepoURL,
-		Branch:    app.Branch,
-		DestDir:   releaseDir,
-		Token:     gitToken,
-		LogWriter: logWriter,
-	})
-	if err != nil {
-		_ = os.RemoveAll(releaseDir)
-		return failDeploy(err)
-	}
-	dep.CommitSHA = commit.SHA
-	dep.CommitMessage = commit.Message
-	dep, _ = s.repo.UpdateDeployment(ctx, dep)
-	fmt.Fprintf(logWriter, "[deploy] checked out commit %s (%s)\n", shortSHA(commit.SHA), commit.Message)
 
 	workDir, err := safeResolveWorkDir(releaseDir, app.WorkingDir)
 	if err != nil {

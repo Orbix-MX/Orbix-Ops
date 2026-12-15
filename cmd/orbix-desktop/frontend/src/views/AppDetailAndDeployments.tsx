@@ -39,6 +39,7 @@ export function AppDetailView({
   onRefreshApps: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
 }) {
+  const isLocal = app.source_type === "local";
   const [tab, setTab] = useState<"overview" | "deployments" | "logs" | "env" | "domains" | "webhook">("overview");
   const [metrics, setMetrics] = useState<ProcessMetricsDTO | null>(null);
   const [deployments, setDeployments] = useState<DeploymentDTO[]>([]);
@@ -61,28 +62,39 @@ export function AppDetailView({
   const loadAll = async () => {
     try {
       const api = getBridge();
-      const [m, deps, envs, doms, wh, gt] = await Promise.all([
+      const [m, deps, envs, doms] = await Promise.all([
         api.GetAppMetrics(app.name),
         api.ListDeployments(app.name, 25),
         api.ListEnv(app.name),
         api.ListDomains(app.name),
-        api.GetWebhookStatus(app.name),
-        api.GetAppGitTokenStatus(app.name),
       ]);
       setMetrics(m);
       setDeployments(deps.items || []);
       setEnvVars(envs.items || []);
       setDomains(doms.items || []);
-      setWebhook(wh);
-      setHasGitToken(Boolean(gt?.configured));
+
+      if (isLocal) {
+        setWebhook(null);
+        setHasGitToken(false);
+      } else {
+        const [wh, gt] = await Promise.all([
+          api.GetWebhookStatus(app.name),
+          api.GetAppGitTokenStatus(app.name),
+        ]);
+        setWebhook(wh);
+        setHasGitToken(Boolean(gt?.configured));
+      }
     } catch (e) {
       notify(String(e), "err");
     }
   };
 
   useEffect(() => {
+    if (isLocal && tab === "webhook") {
+      setTab("overview");
+    }
     loadAll();
-  }, [app.id]);
+  }, [app.id, isLocal]);
 
   const runOp = async (fn: () => Promise<void>, successMsg: string) => {
     setBusy(true);
@@ -109,12 +121,13 @@ export function AppDetailView({
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold">{app.name}</h1>
               <Badge tone="info">{app.runtime_type}</Badge>
+              {isLocal && <Badge tone="neutral">local folder</Badge>}
               <Badge tone={statusTone(metrics?.status || app.desired_state)}>
                 {metrics?.status || app.desired_state}
               </Badge>
             </div>
             <p className="text-xs font-mono text-slate-500">
-              {app.repo_url} ({app.branch})
+              {isLocal ? app.local_path : `${app.repo_url} (${app.branch})`}
             </p>
           </div>
         </div>
@@ -177,7 +190,7 @@ export function AppDetailView({
             ["logs", "Live Logs"],
             ["env", `Env & Secrets (${envVars.length})`],
             ["domains", `Domains (${domains.length})`],
-            ["webhook", "CI/CD Webhook"],
+            ...(!isLocal ? ([["webhook", "CI/CD Webhook"]] as const) : []),
           ] as const
         ).map(([id, label]) => (
           <button
@@ -226,60 +239,64 @@ export function AppDetailView({
 
           <Card className="p-5 space-y-2 text-xs font-mono">
             <h2 className="font-sans text-sm font-semibold mb-2">Configuration</h2>
+            <div>Source: {isLocal ? "local folder" : "git"}</div>
+            {isLocal && <div className="truncate">Local Path: {app.local_path}</div>}
             <div>Strategy: {app.deploy_strategy}</div>
             <div>Restart Policy: {app.restart_policy}</div>
             <div>Health Check: {app.health_check.path} (retries={app.health_check.retries})</div>
             <div>Working Dir: {app.working_dir}</div>
-            <div>Auto Deploy: {String(app.auto_deploy)}</div>
+            {!isLocal && <div>Auto Deploy: {String(app.auto_deploy)}</div>}
             <div>Keep Releases: {app.keep_releases}</div>
           </Card>
 
-          <Card className="p-5 md:col-span-2 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Private Repository Credentials (Azure Repos / GitHub / GitLab)</h2>
-              <Badge tone={hasGitToken ? "success" : "neutral"}>
-                {hasGitToken ? "Encrypted PAT Configured" : "Public / No PAT"}
-              </Badge>
-            </div>
-            <div className="flex gap-2 items-end">
-              <div className="flex-1">
-                <Label>Personal Access Token (never stored in Git URLs or logs)</Label>
-                <Input
-                  type="password"
-                  value={gitTokenInput}
-                  onChange={(e) => setGitTokenInput(e.target.value)}
-                  placeholder="Paste Azure DevOps PAT (Code:Read) or GitHub PAT"
-                />
+          {!isLocal && (
+            <Card className="p-5 md:col-span-2 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Private Repository Credentials (Azure Repos / GitHub / GitLab)</h2>
+                <Badge tone={hasGitToken ? "success" : "neutral"}>
+                  {hasGitToken ? "Encrypted PAT Configured" : "Public / No PAT"}
+                </Badge>
               </div>
-              <Button
-                size="sm"
-                disabled={busy || !gitTokenInput.trim()}
-                onClick={() =>
-                  runOp(async () => {
-                    await getBridge().SetAppGitToken(app.name, gitTokenInput.trim());
-                    setGitTokenInput("");
-                  }, "Encrypted Git PAT saved")
-                }
-              >
-                <KeyRound className="h-3.5 w-3.5" /> Save PAT
-              </Button>
-              {hasGitToken && (
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <Label>Personal Access Token (never stored in Git URLs or logs)</Label>
+                  <Input
+                    type="password"
+                    value={gitTokenInput}
+                    onChange={(e) => setGitTokenInput(e.target.value)}
+                    placeholder="Paste Azure DevOps PAT (Code:Read) or GitHub PAT"
+                  />
+                </div>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  className="text-rose-500"
-                  disabled={busy}
+                  disabled={busy || !gitTokenInput.trim()}
                   onClick={() =>
                     runOp(async () => {
-                      await getBridge().DeleteAppGitToken(app.name);
-                    }, "Removed Git PAT")
+                      await getBridge().SetAppGitToken(app.name, gitTokenInput.trim());
+                      setGitTokenInput("");
+                    }, "Encrypted Git PAT saved")
                   }
                 >
-                  Remove
+                  <KeyRound className="h-3.5 w-3.5" /> Save PAT
                 </Button>
-              )}
-            </div>
-          </Card>
+                {hasGitToken && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-rose-500"
+                    disabled={busy}
+                    onClick={() =>
+                      runOp(async () => {
+                        await getBridge().DeleteAppGitToken(app.name);
+                      }, "Removed Git PAT")
+                    }
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </Card>
+          )}
         </div>
       )}
 
@@ -291,7 +308,7 @@ export function AppDetailView({
                 <th className="px-4 py-2.5">Release</th>
                 <th className="px-4 py-2.5">Status</th>
                 <th className="px-4 py-2.5">Trigger</th>
-                <th className="px-4 py-2.5">Commit</th>
+                <th className="px-4 py-2.5">{isLocal ? "Snapshot" : "Commit"}</th>
                 <th className="px-4 py-2.5">Port</th>
                 <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
@@ -460,7 +477,7 @@ export function AppDetailView({
         </Card>
       )}
 
-      {tab === "webhook" && (
+      {!isLocal && tab === "webhook" && (
         <Card className="p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>

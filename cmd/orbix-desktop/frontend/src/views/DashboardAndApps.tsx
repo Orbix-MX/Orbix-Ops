@@ -5,6 +5,8 @@ import {
   Box,
   CheckCircle2,
   Cpu,
+  FolderOpen,
+  GitBranch,
   Globe,
   HardDrive,
   Play,
@@ -176,9 +178,12 @@ export function DashboardView({
                       <div className="font-medium text-sm flex items-center gap-2">
                         {app.name}
                         <Badge tone="info">{app.runtime_type}</Badge>
+                        {app.source_type === "local" && <Badge tone="neutral">local</Badge>}
                         <Badge tone={statusTone(app.desired_state)}>{app.desired_state}</Badge>
                       </div>
-                      <div className="text-xs text-slate-500 font-mono truncate max-w-md">{app.repo_url}</div>
+                      <div className="text-xs text-slate-500 font-mono truncate max-w-md">
+                        {app.source_type === "local" ? app.local_path : app.repo_url}
+                      </div>
                     </div>
                     <ArrowRight className="h-4 w-4 text-slate-400" />
                   </div>
@@ -239,7 +244,8 @@ export function ApplicationsView({
   const filtered = apps.filter(
     (a) =>
       a.name.toLowerCase().includes(query.toLowerCase()) ||
-      a.repo_url.toLowerCase().includes(query.toLowerCase())
+      (a.repo_url || "").toLowerCase().includes(query.toLowerCase()) ||
+      (a.local_path || "").toLowerCase().includes(query.toLowerCase())
   );
 
   const runAction = async (app: ApplicationDTO, action: "deploy" | "start" | "stop" | "delete") => {
@@ -287,7 +293,7 @@ export function ApplicationsView({
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter by name or repository..."
+          placeholder="Filter by name, repository, or local folder..."
           className="pl-9"
         />
       </div>
@@ -312,21 +318,28 @@ export function ApplicationsView({
                 </td>
               </tr>
             ) : (
-              filtered.map((app) => (
+              filtered.map((app) => {
+                const isLocal = app.source_type === "local";
+                return (
                 <tr key={app.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                   <td className="px-4 py-3">
-                    <button
-                      onClick={() => onSelectApp(app)}
-                      className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline text-left"
-                    >
-                      {app.name}
-                    </button>
-                    <div className="text-xs text-slate-500 font-mono truncate max-w-xs">{app.repo_url}</div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => onSelectApp(app)}
+                        className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline text-left"
+                      >
+                        {app.name}
+                      </button>
+                      {isLocal && <Badge tone="neutral">local</Badge>}
+                    </div>
+                    <div className="text-xs text-slate-500 font-mono truncate max-w-xs">
+                      {isLocal ? app.local_path : app.repo_url}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <Badge tone="info">{app.runtime_type}</Badge>
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs">{app.branch}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{isLocal ? "-" : app.branch}</td>
                   <td className="px-4 py-3 text-xs">{app.deploy_strategy}</td>
                   <td className="px-4 py-3">
                     <Badge tone={statusTone(app.desired_state)}>{app.desired_state}</Badge>
@@ -337,7 +350,7 @@ export function ApplicationsView({
                         size="sm"
                         disabled={busyId === app.id}
                         onClick={() => runAction(app, "deploy")}
-                        title="Deploy latest commit"
+                        title={isLocal ? "Deploy snapshot from local folder" : "Deploy latest commit"}
                       >
                         <Rocket className="h-3.5 w-3.5" /> Deploy
                       </Button>
@@ -372,7 +385,8 @@ export function ApplicationsView({
                     </div>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
@@ -393,9 +407,11 @@ export function NewAppWizardView({
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
 
-  // Form fields covering all 10 wizard areas
+  // Form fields covering all wizard areas
+  const [sourceType, setSourceType] = useState<"git" | "local">("git");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [localPath, setLocalPath] = useState("");
   const [repoURL, setRepoURL] = useState("");
   const [gitToken, setGitToken] = useState("");
   const [branch, setBranch] = useState("main");
@@ -430,6 +446,19 @@ export function NewAppWizardView({
     setNewSecret(false);
   };
 
+  const isLocal = sourceType === "local";
+
+  const handleBrowseFolder = async () => {
+    try {
+      const selected = await getBridge().SelectDirectory("Select Local Application Folder");
+      if (selected) {
+        setLocalPath(selected);
+      }
+    } catch (e) {
+      notify(String(e), "err");
+    }
+  };
+
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
@@ -437,8 +466,10 @@ export function NewAppWizardView({
       const created = await api.CreateApp({
         name: name.trim(),
         description: description.trim(),
-        repo_url: repoURL.trim(),
-        branch: branch.trim() || "main",
+        source_type: sourceType,
+        local_path: isLocal ? localPath.trim() : undefined,
+        repo_url: isLocal ? undefined : repoURL.trim(),
+        branch: isLocal ? undefined : branch.trim() || "main",
         working_dir: workingDir.trim() || ".",
         runtime_type: runtimeType,
         runtime_version: runtimeVersion.trim(),
@@ -448,7 +479,7 @@ export function NewAppWizardView({
         deploy_strategy: strategy,
         desired_port: parseInt(desiredPort, 10) || 0,
         restart_policy: restartPolicy,
-        auto_deploy: autoDeploy,
+        auto_deploy: isLocal ? false : autoDeploy,
         health_check: { path: healthPath.trim() || "/health", interval_sec: 10, timeout_sec: 5, retries: 3 },
       });
 
@@ -456,7 +487,7 @@ export function NewAppWizardView({
         await api.SetEnv(created.name, row);
       }
 
-      if (gitToken.trim()) {
+      if (!isLocal && gitToken.trim()) {
         await api.SetAppGitToken(created.name, gitToken.trim());
       }
 
@@ -488,7 +519,9 @@ export function NewAppWizardView({
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">New Application Wizard</h1>
-          <p className="text-sm text-slate-500">Configure repository, runtime, secrets, health checks, and public domain.</p>
+          <p className="text-sm text-slate-500">
+            Configure source (Git repository or local folder), runtime, secrets, health checks, and public domain.
+          </p>
         </div>
         <Button variant="ghost" onClick={onCancel}>
           Cancel
@@ -522,33 +555,99 @@ export function NewAppWizardView({
       <Card className="p-6 space-y-4">
         {step === 1 && (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <Label>Application Name *</Label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="python-ai-agent" />
-              </div>
-              <div>
-                <Label>Git Branch</Label>
-                <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" />
-              </div>
-            </div>
             <div>
-              <Label>Git Repository HTTPS URL * (GitHub, Azure Repos, GitLab)</Label>
-              <Input
-                value={repoURL}
-                onChange={(e) => setRepoURL(e.target.value)}
-                placeholder="https://dev.azure.com/org/project/_git/repo  or  https://github.com/org/repo"
-              />
+              <Label>Deployment Source *</Label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
+                <button
+                  type="button"
+                  onClick={() => setSourceType("git")}
+                  className={`rounded-lg border p-3 text-left transition-colors ${
+                    !isLocal
+                      ? "border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                      : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-medium text-sm">
+                    <GitBranch className="h-4 w-4" /> Git Repository
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    Clone from GitHub, Azure Repos, or GitLab with optional PAT &amp; CI/CD webhooks.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceType("local");
+                    setAutoDeploy(false);
+                  }}
+                  className={`rounded-lg border p-3 text-left transition-colors ${
+                    isLocal
+                      ? "border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                      : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-medium text-sm">
+                    <FolderOpen className="h-4 w-4" /> Local Folder
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    Deploy an immutable snapshot directly from a local folder on this host (no GitHub/Azure).
+                  </div>
+                </button>
+              </div>
             </div>
-            <div>
-              <Label>Private Repo Git PAT (optional — Azure DevOps Code:Read / GitHub PAT, encrypted at rest)</Label>
-              <Input
-                type="password"
-                value={gitToken}
-                onChange={(e) => setGitToken(e.target.value)}
-                placeholder="Leave blank for public repositories"
-              />
-            </div>
+
+            {isLocal ? (
+              <>
+                <div>
+                  <Label>Application Name *</Label>
+                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="local-ai-agent" />
+                </div>
+                <div>
+                  <Label>Local Folder Path *</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      value={localPath}
+                      onChange={(e) => setLocalPath(e.target.value)}
+                      placeholder="C:\Projects\my-agent  or  /srv/apps/my-agent"
+                    />
+                    <Button type="button" variant="secondary" onClick={handleBrowseFolder}>
+                      <FolderOpen className="h-4 w-4" /> Browse...
+                    </Button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <Label>Application Name *</Label>
+                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="python-ai-agent" />
+                  </div>
+                  <div>
+                    <Label>Git Branch</Label>
+                    <Input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" />
+                  </div>
+                </div>
+                <div>
+                  <Label>Git Repository HTTPS URL * (GitHub, Azure Repos, GitLab)</Label>
+                  <Input
+                    value={repoURL}
+                    onChange={(e) => setRepoURL(e.target.value)}
+                    placeholder="https://dev.azure.com/org/project/_git/repo  or  https://github.com/org/repo"
+                  />
+                </div>
+                <div>
+                  <Label>Private Repo Git PAT (optional — Azure DevOps Code:Read / GitHub PAT, encrypted at rest)</Label>
+                  <Input
+                    type="password"
+                    value={gitToken}
+                    onChange={(e) => setGitToken(e.target.value)}
+                    placeholder="Leave blank for public repositories"
+                  />
+                </div>
+              </>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <Label>Working Directory (relative)</Label>
@@ -669,10 +768,12 @@ export function NewAppWizardView({
                 </Select>
               </div>
             </div>
-            <label className="flex items-center gap-2 text-sm pt-2 cursor-pointer">
-              <input type="checkbox" checked={autoDeploy} onChange={(e) => setAutoDeploy(e.target.checked)} />
-              Enable automatic deployment via GitHub Webhook
-            </label>
+            {!isLocal && (
+              <label className="flex items-center gap-2 text-sm pt-2 cursor-pointer">
+                <input type="checkbox" checked={autoDeploy} onChange={(e) => setAutoDeploy(e.target.checked)} />
+                Enable automatic deployment via GitHub / Azure Webhook
+              </label>
+            )}
           </>
         )}
 
@@ -706,7 +807,15 @@ export function NewAppWizardView({
                 <strong>App:</strong> {name || "(missing)"} ({runtimeType}) · strategy={strategy}
               </div>
               <div>
-                <strong>Repo:</strong> {repoURL || "(missing)"} @ {branch}
+                {isLocal ? (
+                  <>
+                    <strong>Source:</strong> Local folder ({localPath || "(missing)"})
+                  </>
+                ) : (
+                  <>
+                    <strong>Repo:</strong> {repoURL || "(missing)"} @ {branch}
+                  </>
+                )}
               </div>
               <div>
                 <strong>Health:</strong> {healthPath} · <strong>Env/Secrets:</strong> {envRows.length}
@@ -727,7 +836,10 @@ export function NewAppWizardView({
               Next <ArrowRight className="h-4 w-4" />
             </Button>
           ) : (
-            <Button disabled={submitting || !name.trim() || !repoURL.trim()} onClick={handleSubmit}>
+            <Button
+              disabled={submitting || !name.trim() || (isLocal ? !localPath.trim() : !repoURL.trim())}
+              onClick={handleSubmit}
+            >
               <CheckCircle2 className="h-4 w-4" /> {submitting ? "Deploying..." : "Create Application"}
             </Button>
           )}

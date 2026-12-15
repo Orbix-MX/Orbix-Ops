@@ -38,11 +38,13 @@ components:
         retries: { type: integer, default: 3 }
     Application:
       type: object
-      required: [id, name, repo_url, branch, runtime_type, deploy_strategy, desired_state]
+      required: [id, name, source_type, runtime_type, deploy_strategy, desired_state]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         description: { type: string }
+        source_type: { type: string, enum: [git, local] }
+        local_path: { type: string }
         repo_url: { type: string, format: uri }
         branch: { type: string }
         runtime_type: { type: string, enum: [auto, python, go] }

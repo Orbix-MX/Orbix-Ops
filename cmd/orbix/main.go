@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -331,10 +332,16 @@ func newAppsListCmd(opts *cliOptions) *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tRUNTIME\tBRANCH\tSTRATEGY\tSTATE\tREPO")
+			fmt.Fprintln(w, "NAME\tRUNTIME\tBRANCH\tSTRATEGY\tSTATE\tSOURCE")
 			for _, app := range res.Items {
+				branch := app.Branch
+				source := app.RepoURL
+				if app.SourceType == "local" {
+					branch = "-"
+					source = "local:" + app.LocalPath
+				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-					app.Name, app.RuntimeType, app.Branch, app.DeployStrategy, app.DesiredState, app.RepoURL)
+					app.Name, app.RuntimeType, branch, app.DeployStrategy, app.DesiredState, source)
 			}
 			return w.Flush()
 		},
@@ -345,6 +352,8 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 	var (
 		name           string
 		description    string
+		sourceType     string
+		localPath      string
 		repoURL        string
 		branch         string
 		runtimeType    string
@@ -361,8 +370,48 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Register a new application",
+		Short: "Register a new application from a Git repository or a local folder",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			resolvedSource := strings.TrimSpace(strings.ToLower(sourceType))
+			if resolvedSource == "" {
+				if strings.TrimSpace(localPath) != "" {
+					resolvedSource = "local"
+				} else {
+					resolvedSource = "git"
+				}
+			}
+
+			switch resolvedSource {
+			case "local":
+				if strings.TrimSpace(localPath) == "" {
+					return errors.New("--local-path is required when --source=local")
+				}
+				if strings.TrimSpace(repoURL) != "" {
+					return errors.New("specify either --repo or --local-path, not both")
+				}
+				if autoDeploy {
+					return errors.New("--auto-deploy is not supported for local folder applications")
+				}
+				if cmd.Flags().Changed("branch") {
+					return errors.New("--branch is not supported for local folder applications")
+				}
+				absPath, err := filepath.Abs(strings.TrimSpace(localPath))
+				if err != nil {
+					return fmt.Errorf("resolve --local-path: %w", err)
+				}
+				localPath = absPath
+				branch = ""
+			case "git":
+				if strings.TrimSpace(repoURL) == "" {
+					return errors.New("either --repo or --local-path is required")
+				}
+				if strings.TrimSpace(localPath) != "" {
+					return errors.New("specify either --repo or --local-path, not both")
+				}
+			default:
+				return fmt.Errorf("invalid --source %q: must be 'git' or 'local'", sourceType)
+			}
+
 			cli, _, err := opts.newClient()
 			if err != nil {
 				return err
@@ -370,6 +419,8 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 			req := contracts.CreateApplicationRequest{
 				Name:           name,
 				Description:    description,
+				SourceType:     resolvedSource,
+				LocalPath:      localPath,
 				RepoURL:        repoURL,
 				Branch:         branch,
 				RuntimeType:    runtimeType,
@@ -396,29 +447,30 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 			if opts.jsonOutput {
 				return writeOutputJSON(app)
 			}
-			fmt.Printf("Created application %q (id=%s, runtime=%s, strategy=%s)\n",
-				app.Name, app.ID, app.RuntimeType, app.DeployStrategy)
+			fmt.Printf("Created application %q (id=%s, source=%s, runtime=%s, strategy=%s)\n",
+				app.Name, app.ID, app.SourceType, app.RuntimeType, app.DeployStrategy)
 			return nil
 		},
 	}
 
 	f := cmd.Flags()
 	f.StringVar(&name, "name", "", "Unique application name (required)")
-	f.StringVar(&repoURL, "repo", "", "Git repository HTTPS URL (required)")
+	f.StringVar(&sourceType, "source", "", "Application source type (git, local; inferred from --repo or --local-path)")
+	f.StringVar(&localPath, "local-path", "", "Local directory path on the host to deploy from (omits GitHub/Azure settings)")
+	f.StringVar(&repoURL, "repo", "", "Git repository HTTPS URL")
 	f.StringVar(&description, "description", "", "Application description")
-	f.StringVar(&branch, "branch", "main", "Git branch to deploy")
+	f.StringVar(&branch, "branch", "main", "Git branch to deploy (git source only)")
 	f.StringVar(&runtimeType, "runtime", "auto", "Runtime type (auto, python, go)")
 	f.StringVar(&runtimeVersion, "runtime-version", "", "Optional pinned runtime version (e.g. 3.12)")
-	f.StringVar(&workingDir, "working-dir", ".", "Relative working directory inside repository")
+	f.StringVar(&workingDir, "working-dir", ".", "Relative working directory inside source folder or repository")
 	f.StringVar(&installCmd, "install-cmd", "", "Custom dependency install command")
 	f.StringVar(&buildCmd, "build-cmd", "", "Custom build command")
 	f.StringVar(&startCmd, "start-cmd", "", "Custom start command")
 	f.StringVar(&strategy, "strategy", "blue-green", "Deployment strategy (blue-green, recreate)")
 	f.IntVar(&port, "port", 0, "Fixed internal port (0 for auto-assign)")
 	f.StringVar(&healthPath, "health-path", "/health", "HTTP health check path")
-	f.BoolVar(&autoDeploy, "auto-deploy", false, "Enable automatic webhook deployment")
+	f.BoolVar(&autoDeploy, "auto-deploy", false, "Enable automatic webhook deployment (git source only)")
 	_ = cmd.MarkFlagRequired("name")
-	_ = cmd.MarkFlagRequired("repo")
 	return cmd
 }
 
@@ -445,7 +497,13 @@ func newAppsInspectCmd(opts *cliOptions) *cobra.Command {
 			fmt.Printf("Application: %s\n", app.Name)
 			fmt.Printf("  ID:              %s\n", app.ID)
 			fmt.Printf("  Description:     %s\n", app.Description)
-			fmt.Printf("  Repository:      %s (branch: %s)\n", app.RepoURL, app.Branch)
+			if app.SourceType == "local" {
+				fmt.Printf("  Source:          local\n")
+				fmt.Printf("  Local Path:      %s\n", app.LocalPath)
+			} else {
+				fmt.Printf("  Source:          git\n")
+				fmt.Printf("  Repository:      %s (branch: %s)\n", app.RepoURL, app.Branch)
+			}
 			fmt.Printf("  Runtime:         %s %s\n", app.RuntimeType, app.RuntimeVersion)
 			fmt.Printf("  Working Dir:     %s\n", app.WorkingDir)
 			fmt.Printf("  Deploy Strategy: %s\n", app.DeployStrategy)
@@ -453,7 +511,9 @@ func newAppsInspectCmd(opts *cliOptions) *cobra.Command {
 			fmt.Printf("  Health Check:    %s (every %ds, timeout %ds, retries %d)\n",
 				app.HealthCheck.Path, app.HealthCheck.IntervalSec, app.HealthCheck.TimeoutSec, app.HealthCheck.Retries)
 			fmt.Printf("  Restart Policy:  %s\n", app.RestartPolicy)
-			fmt.Printf("  Auto Deploy:     %v\n", app.AutoDeploy)
+			if app.SourceType != "local" {
+				fmt.Printf("  Auto Deploy:     %v\n", app.AutoDeploy)
+			}
 			fmt.Printf("  Keep Releases:   %d\n", app.KeepReleases)
 			fmt.Printf("  Created At:      %s\n", app.CreatedAt.Format(time.RFC3339))
 			return nil

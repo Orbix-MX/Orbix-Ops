@@ -199,6 +199,9 @@ func (s *EnvService) SetAppGitToken(ctx context.Context, actor, appIDOrName, tok
 	if err != nil {
 		return err
 	}
+	if app.IsLocalSource() {
+		return core.NewValidationError("source_type", "git credentials are not supported for local folder applications")
+	}
 	return s.SetSystemSecret(ctx, actor, appGitTokenKey(app.ID), "git", token)
 }
 
@@ -207,6 +210,9 @@ func (s *EnvService) HasAppGitToken(ctx context.Context, appIDOrName string) (bo
 	app, err := s.apps.Get(ctx, appIDOrName)
 	if err != nil {
 		return false, err
+	}
+	if app.IsLocalSource() {
+		return false, nil
 	}
 	if _, err := s.repo.GetSystemSecretByName(ctx, appGitTokenKey(app.ID)); err != nil {
 		return false, nil
@@ -218,6 +224,9 @@ func (s *EnvService) DeleteAppGitToken(ctx context.Context, actor, appIDOrName s
 	app, err := s.apps.Get(ctx, appIDOrName)
 	if err != nil {
 		return err
+	}
+	if app.IsLocalSource() {
+		return core.NewValidationError("source_type", "git credentials are not supported for local folder applications")
 	}
 	if err := s.repo.DeleteSystemSecretByName(ctx, appGitTokenKey(app.ID)); err != nil {
 		return err
