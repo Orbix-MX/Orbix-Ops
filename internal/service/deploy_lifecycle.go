@@ -299,9 +299,9 @@ func (s *DeploymentService) resolveRollbackTarget(ctx context.Context, app core.
 	return core.Deployment{}, fmt.Errorf("%w: no previous retained succeeded release available to rollback for %q", core.ErrNotFound, app.Name)
 }
 
-// RecoverOnBoot reconciles interrupted in-flight deployments/jobs after a daemon crash or OS reboot,
-// and automatically restarts applications whose desired_state is 'running'.
-func (s *DeploymentService) RecoverOnBoot(ctx context.Context) {
+// ReconcileOnBoot marks interrupted in-flight deployments/jobs and stale pre-reboot
+// process rows as failed/stopped in SQLite. It is fast and safe to run synchronously before serving HTTP.
+func (s *DeploymentService) ReconcileOnBoot(ctx context.Context) {
 	now := time.Now().UTC()
 	failedDeps, failedJobs, err := s.repo.FailInFlightOnBoot(ctx, "interrupted by daemon restart", now)
 	if err != nil {
@@ -312,26 +312,92 @@ func (s *DeploymentService) RecoverOnBoot(ctx context.Context) {
 			slog.Int64("failed_jobs", failedJobs),
 		)
 	}
+}
 
+// RecoverOnBoot reconciles interrupted in-flight deployments/jobs and synchronously runs
+// a single recovery pass for applications whose desired_state is 'running'.
+func (s *DeploymentService) RecoverOnBoot(ctx context.Context) {
+	s.ReconcileOnBoot(ctx)
+	_, _ = s.recoverPendingAppsOnce(ctx)
+}
+
+// StartBootRecovery reconciles SQLite state synchronously and then recovers persistent
+// applications asynchronously with exponential backoff retries so transient OS reboot
+// storms (slow disk, Defender, delayed networking, or external dependencies) never leave
+// desired-running apps permanently stopped.
+func (s *DeploymentService) StartBootRecovery(ctx context.Context, onRecovered func(context.Context)) {
+	s.ReconcileOnBoot(ctx)
+	retryDelays := []time.Duration{
+		10 * time.Second,
+		30 * time.Second,
+		60 * time.Second,
+		2 * time.Minute,
+		5 * time.Minute,
+	}
+	go s.runBootRecoveryLoop(ctx, retryDelays, onRecovered)
+}
+
+func (s *DeploymentService) runBootRecoveryLoop(ctx context.Context, retryDelays []time.Duration, onRecovered func(context.Context)) {
+	for attempt := 0; attempt <= len(retryDelays); attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		recovered, failed := s.recoverPendingAppsOnce(ctx)
+		if recovered > 0 && onRecovered != nil {
+			onRecovered(ctx)
+		}
+		if failed == 0 {
+			return
+		}
+		if attempt >= len(retryDelays) {
+			s.logger.Error("boot recovery exhausted retries with apps still stopped", slog.Int("failed_apps", failed))
+			return
+		}
+		delay := retryDelays[attempt]
+		s.logger.Warn("boot recovery will retry stopped apps",
+			slog.Int("failed_apps", failed),
+			slog.Int("next_attempt", attempt+2),
+			slog.Duration("backoff", delay),
+		)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (s *DeploymentService) recoverPendingAppsOnce(ctx context.Context) (recoveredCount int, failedCount int) {
 	apps, err := s.appRepo.ListApplications(ctx)
 	if err != nil {
 		s.logger.Warn("failed to list apps for boot recovery", slog.String("error", err.Error()))
-		return
+		return 0, 1
 	}
 	for _, app := range apps {
-		if app.DesiredState == core.DesiredStateRunning && app.ActiveDeploymentID != "" {
-			s.logger.Info("recovering persistent application on boot",
+		if ctx.Err() != nil {
+			return recoveredCount, failedCount
+		}
+		if app.DesiredState != core.DesiredStateRunning || app.ActiveDeploymentID == "" {
+			continue
+		}
+		if inst, ok := s.procMgr.ActiveInstance(app.ID); ok && inst.Status == core.ProcessRunning {
+			continue
+		}
+		s.logger.Info("recovering persistent application on boot",
+			slog.String("app", app.Name),
+			slog.String("deployment_id", app.ActiveDeploymentID),
+		)
+		if err := s.startExistingDeploymentWithMode(ctx, app, app.ActiveDeploymentID, true); err != nil {
+			failedCount++
+			s.logger.Error("failed to recover app on boot",
 				slog.String("app", app.Name),
-				slog.String("deployment_id", app.ActiveDeploymentID),
+				slog.String("error", err.Error()),
 			)
-			if err := s.startExistingDeployment(ctx, app, app.ActiveDeploymentID); err != nil {
-				s.logger.Error("failed to recover app on boot",
-					slog.String("app", app.Name),
-					slog.String("error", err.Error()),
-				)
-			}
+		} else {
+			recoveredCount++
 		}
 	}
+	return recoveredCount, failedCount
 }
 
 func fileExists(path string) bool {

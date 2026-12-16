@@ -224,7 +224,13 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	})
 
 	// Reconcile state and recover persistent apps, proxy routes, and tunnel on boot.
-	deploySvc.RecoverOnBoot(ctx)
+	// StartBootRecovery reconciles SQLite synchronously and runs app recovery with retry backoff
+	// asynchronously so the Admin API becomes reachable immediately after OS reboot.
+	deploySvc.StartBootRecovery(ctx, func(rctx context.Context) {
+		if err := networkSvc.SyncCaddyRoutes(rctx); err != nil {
+			logger.Warn("failed to sync caddy routes after boot app recovery", slog.String("error", err.Error()))
+		}
+	})
 	networkSvc.StartConfiguredTunnelOnBoot(ctx)
 	jobWorker.Start(ctx)
 	updateSvc.Start(ctx)

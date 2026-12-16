@@ -109,6 +109,25 @@ export default function App() {
     refreshAll();
   }, []);
 
+  useEffect(() => {
+    if (!conn?.connected || (screen !== "dashboard" && screen !== "apps")) return;
+    let active = true;
+    const pollApps = async () => {
+      try {
+        const appRes = await getBridge().ListApps();
+        if (!active) return;
+        setApps(appRes.items || []);
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    const timer = setInterval(pollApps, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [conn?.connected, screen]);
+
   const navItems: Array<{ id: Screen; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "apps", label: "Applications", icon: Box },

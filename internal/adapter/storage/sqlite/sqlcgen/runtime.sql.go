@@ -179,6 +179,21 @@ func (q *Queries) ListAppEnvVars(ctx context.Context, appID string) ([]Applicati
 	return items, nil
 }
 
+const markStaleProcessesStopped = `-- name: MarkStaleProcessesStopped :execrows
+UPDATE process_instances
+SET status = 'stopped',
+    stopped_at = ?
+WHERE status IN ('starting', 'running')
+`
+
+func (q *Queries) MarkStaleProcessesStopped(ctx context.Context, stoppedAt sql.NullString) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markStaleProcessesStopped, stoppedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateProcessInstance = `-- name: UpdateProcessInstance :one
 UPDATE process_instances
 SET pid = ?,

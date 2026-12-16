@@ -58,6 +58,9 @@ components:
         health_check: { $ref: '#/components/schemas/HealthCheckConfig' }
         restart_policy: { type: string, enum: [always, on-failure, never] }
         desired_state: { type: string, enum: [running, stopped] }
+        status: { type: string, enum: [starting, running, stopped, crashed], description: Live observed OS process state }
+        pid: { type: integer }
+        port: { type: integer }
         active_deployment_id: { type: string }
         auto_deploy: { type: boolean }
         keep_releases: { type: integer }

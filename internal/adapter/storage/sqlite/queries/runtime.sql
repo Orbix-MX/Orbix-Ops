@@ -66,3 +66,9 @@ SELECT * FROM process_instances
 WHERE app_id = ?
 ORDER BY started_at DESC
 LIMIT 1;
+
+-- name: MarkStaleProcessesStopped :execrows
+UPDATE process_instances
+SET status = 'stopped',
+    stopped_at = ?
+WHERE status IN ('starting', 'running');

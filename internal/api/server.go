@@ -239,7 +239,7 @@ func (s *AdminServer) handleListApps(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]contracts.ApplicationDTO, 0, len(apps))
 	for _, app := range apps {
-		items = append(items, toApplicationDTO(app))
+		items = append(items, s.toApplicationDTO(app))
 	}
 	writeJSON(w, http.StatusOK, contracts.ApplicationListResponse{
 		Items: items,
@@ -287,7 +287,7 @@ func (s *AdminServer) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		s.writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toApplicationDTO(created))
+	writeJSON(w, http.StatusCreated, s.toApplicationDTO(created))
 }
 
 func (s *AdminServer) handleGetApp(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +297,7 @@ func (s *AdminServer) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		s.writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toApplicationDTO(app))
+	writeJSON(w, http.StatusOK, s.toApplicationDTO(app))
 }
 
 func (s *AdminServer) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
@@ -353,7 +353,7 @@ func (s *AdminServer) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 		s.writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toApplicationDTO(updated))
+	writeJSON(w, http.StatusOK, s.toApplicationDTO(updated))
 }
 
 func (s *AdminServer) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
@@ -428,10 +428,15 @@ func writeError(w http.ResponseWriter, status int, code, message, field string) 
 	})
 }
 
-func toApplicationDTO(app core.Application) contracts.ApplicationDTO {
+func (s *AdminServer) toApplicationDTO(app core.Application) contracts.ApplicationDTO {
 	sourceType := string(app.SourceType)
 	if sourceType == "" {
 		sourceType = string(core.SourceGit)
+	}
+	observedStatus := core.ProcessStopped
+	var pid, port int
+	if s.deploy != nil {
+		observedStatus, pid, port = s.deploy.ObservedState(app.ID)
 	}
 	return contracts.ApplicationDTO{
 		ID:             app.ID,
@@ -457,6 +462,9 @@ func toApplicationDTO(app core.Application) contracts.ApplicationDTO {
 		},
 		RestartPolicy:      string(app.RestartPolicy),
 		DesiredState:       string(app.DesiredState),
+		Status:             string(observedStatus),
+		PID:                pid,
+		Port:               port,
 		ActiveDeploymentID: app.ActiveDeploymentID,
 		AutoDeploy:         app.AutoDeploy,
 		KeepReleases:       app.KeepReleases,

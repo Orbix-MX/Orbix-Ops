@@ -221,24 +221,44 @@ func (s *NetworkService) SetupTunnel(ctx context.Context, actor string, req Tunn
 	return s.TunnelStatus(ctx), nil
 }
 
-// StartConfiguredTunnelOnBoot automatically restarts Caddy and cloudflared if previously configured.
+// StartConfiguredTunnelOnBoot automatically restarts Caddy and cloudflared if previously configured,
+// retrying with backoff so transient early-boot network/port issues do not leave routes down.
 func (s *NetworkService) StartConfiguredTunnelOnBoot(ctx context.Context) {
-	domains, err := s.repo.ListAllApplicationDomains(ctx)
-	if err == nil && len(domains) > 0 && s.caddyMgr != nil {
-		if err := s.SyncCaddyRoutes(ctx); err != nil {
-			s.logger.Warn("failed to restore caddy routes on boot", slog.String("error", err.Error()))
-		}
-	}
-	if s.tunnelMgr != nil {
-		if tok, err := s.envSvc.GetSystemSecret(ctx, secretCFTunnelToken); err == nil && tok != "" {
-			if s.caddyMgr != nil {
-				_ = s.caddyMgr.EnsureStarted(ctx)
+	go func() {
+		retryDelays := []time.Duration{10 * time.Second, 30 * time.Second, 60 * time.Second}
+		for attempt := 0; attempt <= len(retryDelays); attempt++ {
+			if ctx.Err() != nil {
+				return
 			}
-			if err := s.tunnelMgr.Start(ctx, tok); err != nil {
-				s.logger.Warn("failed to restart cloudflared on boot", slog.String("error", err.Error()))
+			needsRetry := false
+			domains, err := s.repo.ListAllApplicationDomains(ctx)
+			if err == nil && len(domains) > 0 && s.caddyMgr != nil {
+				if serr := s.SyncCaddyRoutes(ctx); serr != nil {
+					needsRetry = true
+					s.logger.Warn("failed to restore caddy routes on boot", slog.String("error", serr.Error()))
+				}
+			}
+			if s.tunnelMgr != nil && !s.tunnelMgr.Status().Running {
+				if tok, err := s.envSvc.GetSystemSecret(ctx, secretCFTunnelToken); err == nil && tok != "" {
+					if s.caddyMgr != nil {
+						_ = s.caddyMgr.EnsureStarted(ctx)
+					}
+					if terr := s.tunnelMgr.Start(ctx, tok); terr != nil {
+						needsRetry = true
+						s.logger.Warn("failed to restart cloudflared on boot", slog.String("error", terr.Error()))
+					}
+				}
+			}
+			if !needsRetry || attempt >= len(retryDelays) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(retryDelays[attempt]):
 			}
 		}
-	}
+	}()
 }
 
 func (s *NetworkService) TunnelStatus(ctx context.Context) TunnelStatusView {

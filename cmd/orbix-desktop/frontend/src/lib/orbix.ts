@@ -70,6 +70,9 @@ export interface ApplicationDTO {
   health_check: HealthCheckDTO;
   restart_policy: string;
   desired_state: string;
+  status: string;
+  pid?: number;
+  port?: number;
   active_deployment_id?: string;
   auto_deploy: boolean;
   keep_releases: number;

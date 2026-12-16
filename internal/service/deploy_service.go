@@ -480,7 +480,23 @@ func (s *DeploymentService) AppMetrics(ctx context.Context, appIDOrName string) 
 	}, nil
 }
 
+// ObservedState returns the live in-memory OS process status, PID, and port for an application.
+// It never assumes desired_state equals actual runtime state.
+func (s *DeploymentService) ObservedState(appID string) (core.ProcessStatus, int, int) {
+	if s == nil || s.procMgr == nil {
+		return core.ProcessStopped, 0, 0
+	}
+	if inst, ok := s.procMgr.ActiveInstance(appID); ok {
+		return inst.Status, inst.PID, inst.Port
+	}
+	return core.ProcessStopped, 0, 0
+}
+
 func (s *DeploymentService) startExistingDeployment(ctx context.Context, app core.Application, deploymentID string) error {
+	return s.startExistingDeploymentWithMode(ctx, app, deploymentID, false)
+}
+
+func (s *DeploymentService) startExistingDeploymentWithMode(ctx context.Context, app core.Application, deploymentID string, bootMode bool) error {
 	dep, err := s.repo.GetDeploymentByID(ctx, deploymentID)
 	if err != nil {
 		return err
@@ -522,6 +538,14 @@ func (s *DeploymentService) startExistingDeployment(ctx context.Context, app cor
 		return err
 	}
 
+	var logWriter *os.File
+	_ = logWriter
+	streamWriter := s.logMgr.NewStreamWriter(app.ID, "system", "")
+	defer streamWriter.Close()
+	if bootMode {
+		fmt.Fprintf(streamWriter, "[boot-recovery] starting release #%d on 127.0.0.1:%d (%s)\n", dep.SequenceNum, port, spec.Command)
+	}
+
 	inst, err := s.procMgr.Start(ctx, process.StartRequest{
 		AppID:         app.ID,
 		DeploymentID:  dep.ID,
@@ -533,23 +557,56 @@ func (s *DeploymentService) startExistingDeployment(ctx context.Context, app cor
 		},
 	})
 	if err != nil {
+		if bootMode {
+			fmt.Fprintf(streamWriter, "[boot-recovery] process start failed: %v\n", err)
+		}
 		return err
 	}
 	_, _ = s.repo.CreateProcessInstance(ctx, inst)
 
-	if err := WaitHealthy(ctx, port, app.HealthCheck, nil); err != nil {
+	hc := app.HealthCheck
+	if bootMode {
+		// Cold OS reboots (Windows Defender / Windows Update / disk startup storms) frequently need
+		// a longer warm-up window than warm deploys; guarantee at least 90s on boot recovery.
+		if hc.IntervalSec <= 0 {
+			hc.IntervalSec = 10
+		}
+		if hc.Retries <= 0 {
+			hc.Retries = 3
+		}
+		if hc.IntervalSec*hc.Retries < 90 {
+			hc.Retries = (90 + hc.IntervalSec - 1) / hc.IntervalSec
+		}
+	}
+
+	if err := WaitHealthy(ctx, port, hc, streamWriter); err != nil {
+		if bootMode {
+			fmt.Fprintf(streamWriter, "[boot-recovery] health check failed: %v\n", err)
+		}
 		_ = s.procMgr.Stop(ctx, inst.ID, 2*time.Second)
 		return err
 	}
 	if s.proxy != nil {
 		if err := s.proxy.UpdateAppUpstream(ctx, app.ID, port); err != nil {
-			_ = s.procMgr.Stop(ctx, inst.ID, 2*time.Second)
-			return err
+			if bootMode {
+				// Never kill a healthy recovered process just because Caddy/network is still settling on boot.
+				fmt.Fprintf(streamWriter, "[boot-recovery] warning: proxy route sync deferred: %v\n", err)
+				s.logger.Warn("proxy sync failed during boot recovery; keeping app running and deferring route sync",
+					slog.String("app", app.Name),
+					slog.String("error", err.Error()),
+				)
+			} else {
+				_ = s.procMgr.Stop(ctx, inst.ID, 2*time.Second)
+				return err
+			}
 		}
 	}
 	prev := s.procMgr.Promote(app.ID, inst.ID)
 	if prev != "" {
 		_ = s.procMgr.Stop(ctx, prev, process.DefaultShutdownGrace)
+	}
+	if bootMode {
+		fmt.Fprintf(streamWriter, "[boot-recovery] application recovered (pid=%d, port=%d)\n", inst.PID, port)
 	}
 	return nil
 }

@@ -45,7 +45,7 @@ export function DashboardView({
   onNewApp: () => void;
   onRefresh: () => void;
 }) {
-  const runningCount = apps.filter((a) => a.desired_state === "running").length;
+  const runningCount = apps.filter((a) => (a.status || "stopped") === "running").length;
 
   return (
     <div className="space-y-6">
@@ -179,7 +179,10 @@ export function DashboardView({
                         {app.name}
                         <Badge tone="info">{app.runtime_type}</Badge>
                         {app.source_type === "local" && <Badge tone="neutral">local</Badge>}
-                        <Badge tone={statusTone(app.desired_state)}>{app.desired_state}</Badge>
+                        <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                        {app.desired_state === "running" && (app.status || "stopped") !== "running" && (
+                          <Badge tone="warn">desired: running</Badge>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500 font-mono truncate max-w-md">
                         {app.source_type === "local" ? app.local_path : app.repo_url}
@@ -306,7 +309,7 @@ export function ApplicationsView({
               <th className="px-4 py-3">Runtime</th>
               <th className="px-4 py-3">Branch</th>
               <th className="px-4 py-3">Strategy</th>
-              <th className="px-4 py-3">Desired State</th>
+              <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
@@ -342,7 +345,15 @@ export function ApplicationsView({
                   <td className="px-4 py-3 font-mono text-xs">{isLocal ? "-" : app.branch}</td>
                   <td className="px-4 py-3 text-xs">{app.deploy_strategy}</td>
                   <td className="px-4 py-3">
-                    <Badge tone={statusTone(app.desired_state)}>{app.desired_state}</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                      {app.status === "running" && app.port ? (
+                        <span className="font-mono text-[11px] text-slate-500">:{app.port}</span>
+                      ) : null}
+                      {app.desired_state === "running" && (app.status || "stopped") !== "running" && (
+                        <Badge tone="warn">desired: running</Badge>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1.5">
@@ -354,7 +365,7 @@ export function ApplicationsView({
                       >
                         <Rocket className="h-3.5 w-3.5" /> Deploy
                       </Button>
-                      {app.desired_state === "running" ? (
+                      {(app.status || "stopped") === "running" || (app.status || "stopped") === "starting" ? (
                         <Button
                           size="sm"
                           variant="secondary"

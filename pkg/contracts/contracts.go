@@ -72,6 +72,9 @@ type ApplicationDTO struct {
 	HealthCheck        HealthCheckDTO `json:"health_check"`
 	RestartPolicy      string         `json:"restart_policy"`
 	DesiredState       string         `json:"desired_state"`
+	Status             string         `json:"status"`
+	PID                int            `json:"pid,omitempty"`
+	Port               int            `json:"port,omitempty"`
 	ActiveDeploymentID string         `json:"active_deployment_id,omitempty"`
 	AutoDeploy         bool           `json:"auto_deploy"`
 	KeepReleases       int            `json:"keep_releases"`

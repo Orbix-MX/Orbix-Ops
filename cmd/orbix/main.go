@@ -336,7 +336,7 @@ func newAppsListCmd(opts *cliOptions) *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tRUNTIME\tBRANCH\tSTRATEGY\tSTATE\tSOURCE")
+			fmt.Fprintln(w, "NAME\tRUNTIME\tBRANCH\tSTRATEGY\tSTATUS\tDESIRED\tPORT\tSOURCE")
 			for _, app := range res.Items {
 				branch := app.Branch
 				source := app.RepoURL
@@ -344,8 +344,16 @@ func newAppsListCmd(opts *cliOptions) *cobra.Command {
 					branch = "-"
 					source = "local:" + app.LocalPath
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-					app.Name, app.RuntimeType, branch, app.DeployStrategy, app.DesiredState, source)
+				status := app.Status
+				if status == "" {
+					status = "stopped"
+				}
+				portStr := "-"
+				if app.Port > 0 {
+					portStr = fmt.Sprintf("%d", app.Port)
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					app.Name, app.RuntimeType, branch, app.DeployStrategy, status, app.DesiredState, portStr, source)
 			}
 			return w.Flush()
 		},

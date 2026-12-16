@@ -122,8 +122,8 @@ export function AppDetailView({
               <h1 className="text-xl font-semibold">{app.name}</h1>
               <Badge tone="info">{app.runtime_type}</Badge>
               {isLocal && <Badge tone="neutral">local folder</Badge>}
-              <Badge tone={statusTone(metrics?.status || app.desired_state)}>
-                {metrics?.status || app.desired_state}
+              <Badge tone={statusTone(metrics?.status || app.status || "stopped")}>
+                {metrics?.status || app.status || "stopped"}
               </Badge>
             </div>
             <p className="text-xs font-mono text-slate-500">

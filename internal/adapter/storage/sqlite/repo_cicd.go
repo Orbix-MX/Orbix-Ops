@@ -119,6 +119,7 @@ func (s *Store) FailInFlightOnBoot(ctx context.Context, reason string, now time.
 	if err != nil {
 		return deps, 0, mapSQLiteError(err)
 	}
+	_, _ = s.q.MarkStaleProcessesStopped(ctx, ts)
 	return deps, jobs, nil
 }
 

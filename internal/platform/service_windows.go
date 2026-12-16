@@ -114,6 +114,7 @@ func InstallService(exePath, dataDir, adminAddr string) error {
 			cfg.DisplayName = ServiceDisplayName
 			cfg.Description = ServiceDescription
 			cfg.StartType = mgr.StartAutomatic
+			cfg.DelayedAutoStart = true
 			_ = existing.UpdateConfig(cfg)
 		}
 		_ = existing.SetRecoveryActions([]mgr.RecoveryAction{
@@ -125,9 +126,10 @@ func InstallService(exePath, dataDir, adminAddr string) error {
 	}
 
 	s, err := m.CreateService(ServiceName, absExe, mgr.Config{
-		DisplayName: ServiceDisplayName,
-		Description: ServiceDescription,
-		StartType:   mgr.StartAutomatic,
+		DisplayName:      ServiceDisplayName,
+		Description:      ServiceDescription,
+		StartType:        mgr.StartAutomatic,
+		DelayedAutoStart: true,
 	}, args...)
 	if err != nil {
 		return fmt.Errorf("create Windows Service %q: %w", ServiceName, err)
