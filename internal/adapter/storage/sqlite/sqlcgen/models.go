@@ -35,6 +35,7 @@ type Application struct {
 	UpdatedAt              string
 	SourceType             string
 	LocalPath              string
+	IsDraft                int64
 }
 
 type ApplicationDomain struct {

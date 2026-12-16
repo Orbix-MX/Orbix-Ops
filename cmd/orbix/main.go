@@ -306,6 +306,7 @@ func newAppsCmd(opts *cliOptions) *cobra.Command {
 	appsCmd.AddCommand(
 		newAppsListCmd(opts),
 		newAppsCreateCmd(opts),
+		newAppsUpdateCmd(opts),
 		newAppsInspectCmd(opts),
 		newAppsDeleteCmd(opts),
 	)
@@ -348,6 +349,13 @@ func newAppsListCmd(opts *cliOptions) *cobra.Command {
 				if status == "" {
 					status = "stopped"
 				}
+				if app.IsDraft {
+					if app.DeployReady {
+						status = "draft"
+					} else {
+						status = "draft (invalid)"
+					}
+				}
 				portStr := "-"
 				if app.Port > 0 {
 					portStr = fmt.Sprintf("%d", app.Port)
@@ -378,11 +386,12 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 		port           int
 		healthPath     string
 		autoDeploy     bool
+		draft          bool
 	)
 
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Register a new application from a Git repository or a local folder",
+		Short: "Register a new application (or save as draft) from a Git repository or a local folder",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			resolvedSource := strings.TrimSpace(strings.ToLower(sourceType))
 			if resolvedSource == "" {
@@ -395,8 +404,8 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 
 			switch resolvedSource {
 			case "local":
-				if strings.TrimSpace(localPath) == "" {
-					return errors.New("--local-path is required when --source=local")
+				if !draft && strings.TrimSpace(localPath) == "" {
+					return errors.New("--local-path is required when --source=local (or pass --draft)")
 				}
 				if strings.TrimSpace(repoURL) != "" {
 					return errors.New("specify either --repo or --local-path, not both")
@@ -407,15 +416,17 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 				if cmd.Flags().Changed("branch") {
 					return errors.New("--branch is not supported for local folder applications")
 				}
-				absPath, err := filepath.Abs(strings.TrimSpace(localPath))
-				if err != nil {
-					return fmt.Errorf("resolve --local-path: %w", err)
+				if strings.TrimSpace(localPath) != "" {
+					absPath, err := filepath.Abs(strings.TrimSpace(localPath))
+					if err != nil {
+						return fmt.Errorf("resolve --local-path: %w", err)
+					}
+					localPath = absPath
 				}
-				localPath = absPath
 				branch = ""
 			case "git":
-				if strings.TrimSpace(repoURL) == "" {
-					return errors.New("either --repo or --local-path is required")
+				if !draft && strings.TrimSpace(repoURL) == "" {
+					return errors.New("either --repo or --local-path is required (or pass --draft)")
 				}
 				if strings.TrimSpace(localPath) != "" {
 					return errors.New("specify either --repo or --local-path, not both")
@@ -444,6 +455,7 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 				DeployStrategy: strategy,
 				DesiredPort:    port,
 				AutoDeploy:     autoDeploy,
+				IsDraft:        draft,
 			}
 			if healthPath != "" {
 				req.HealthCheck = &contracts.HealthCheckDTO{Path: healthPath}
@@ -458,6 +470,14 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 			}
 			if opts.jsonOutput {
 				return writeOutputJSON(app)
+			}
+			if app.IsDraft {
+				fmt.Printf("Saved draft application %q (id=%s, source=%s, deploy_ready=%v)\n",
+					app.Name, app.ID, app.SourceType, app.DeployReady)
+				for _, ve := range app.ValidationErrors {
+					fmt.Printf("  - pending [%s]: %s\n", ve.Field, ve.Message)
+				}
+				return nil
 			}
 			fmt.Printf("Created application %q (id=%s, source=%s, runtime=%s, strategy=%s)\n",
 				app.Name, app.ID, app.SourceType, app.RuntimeType, app.DeployStrategy)
@@ -482,7 +502,145 @@ func newAppsCreateCmd(opts *cliOptions) *cobra.Command {
 	f.IntVar(&port, "port", 0, "Fixed internal port (0 for auto-assign)")
 	f.StringVar(&healthPath, "health-path", "/health", "HTTP health check path")
 	f.BoolVar(&autoDeploy, "auto-deploy", false, "Enable automatic webhook deployment (git source only)")
+	f.BoolVar(&draft, "draft", false, "Save as draft (allows incomplete configuration; cannot be deployed until valid)")
 	_ = cmd.MarkFlagRequired("name")
+	return cmd
+}
+
+func newAppsUpdateCmd(opts *cliOptions) *cobra.Command {
+	var (
+		description    string
+		sourceType     string
+		localPath      string
+		repoURL        string
+		branch         string
+		runtimeType    string
+		runtimeVersion string
+		workingDir     string
+		installCmd     string
+		buildCmd       string
+		startCmd       string
+		strategy       string
+		port           int
+		healthPath     string
+		autoDeploy     bool
+		draft          bool
+		publish        bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "update <name-or-id>",
+		Short: "Update an application or complete a draft",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if draft && publish {
+				return errors.New("specify either --draft or --publish, not both")
+			}
+
+			req := contracts.UpdateApplicationRequest{}
+			f := cmd.Flags()
+			if f.Changed("description") {
+				req.Description = &description
+			}
+			if f.Changed("source") {
+				st := strings.TrimSpace(strings.ToLower(sourceType))
+				req.SourceType = &st
+			}
+			if f.Changed("local-path") {
+				lp := strings.TrimSpace(localPath)
+				if lp != "" {
+					absPath, err := filepath.Abs(lp)
+					if err != nil {
+						return fmt.Errorf("resolve --local-path: %w", err)
+					}
+					lp = absPath
+				}
+				req.LocalPath = &lp
+			}
+			if f.Changed("repo") {
+				req.RepoURL = &repoURL
+			}
+			if f.Changed("branch") {
+				req.Branch = &branch
+			}
+			if f.Changed("runtime") {
+				req.RuntimeType = &runtimeType
+			}
+			if f.Changed("runtime-version") {
+				req.RuntimeVersion = &runtimeVersion
+			}
+			if f.Changed("working-dir") {
+				req.WorkingDir = &workingDir
+			}
+			if f.Changed("install-cmd") {
+				req.InstallCmd = &installCmd
+			}
+			if f.Changed("build-cmd") {
+				req.BuildCmd = &buildCmd
+			}
+			if f.Changed("start-cmd") {
+				req.StartCmd = &startCmd
+			}
+			if f.Changed("strategy") {
+				req.DeployStrategy = &strategy
+			}
+			if f.Changed("port") {
+				req.DesiredPort = &port
+			}
+			if f.Changed("health-path") {
+				req.HealthCheck = &contracts.HealthCheckDTO{Path: healthPath}
+			}
+			if f.Changed("auto-deploy") {
+				req.AutoDeploy = &autoDeploy
+			}
+			if draft {
+				v := true
+				req.IsDraft = &v
+			} else if publish {
+				v := false
+				req.IsDraft = &v
+			}
+
+			cli, _, err := opts.newClient()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			app, err := cli.UpdateApp(ctx, args[0], req)
+			if err != nil {
+				return err
+			}
+			if opts.jsonOutput {
+				return writeOutputJSON(app)
+			}
+			fmt.Printf("Updated application %q (draft=%v, deploy_ready=%v)\n", app.Name, app.IsDraft, app.DeployReady)
+			for _, ve := range app.ValidationErrors {
+				fmt.Printf("  - pending [%s]: %s\n", ve.Field, ve.Message)
+			}
+			return nil
+		},
+	}
+
+	f := cmd.Flags()
+	f.StringVar(&sourceType, "source", "", "Application source type (git, local)")
+	f.StringVar(&localPath, "local-path", "", "Local directory path on the host")
+	f.StringVar(&repoURL, "repo", "", "Git repository HTTPS URL")
+	f.StringVar(&description, "description", "", "Application description")
+	f.StringVar(&branch, "branch", "", "Git branch to deploy")
+	f.StringVar(&runtimeType, "runtime", "", "Runtime type (auto, python, go)")
+	f.StringVar(&runtimeVersion, "runtime-version", "", "Optional pinned runtime version")
+	f.StringVar(&workingDir, "working-dir", "", "Relative working directory")
+	f.StringVar(&installCmd, "install-cmd", "", "Custom dependency install command")
+	f.StringVar(&buildCmd, "build-cmd", "", "Custom build command")
+	f.StringVar(&startCmd, "start-cmd", "", "Custom start command")
+	f.StringVar(&strategy, "strategy", "", "Deployment strategy (blue-green, recreate)")
+	f.IntVar(&port, "port", 0, "Fixed internal port (0 for auto-assign)")
+	f.StringVar(&healthPath, "health-path", "", "HTTP health check path")
+	f.BoolVar(&autoDeploy, "auto-deploy", false, "Enable automatic webhook deployment")
+	f.BoolVar(&draft, "draft", false, "Keep application saved as draft")
+	f.BoolVar(&publish, "publish", false, "Validate all fields and finalize draft")
 	return cmd
 }
 
@@ -527,6 +685,14 @@ func newAppsInspectCmd(opts *cliOptions) *cobra.Command {
 				fmt.Printf("  Auto Deploy:     %v\n", app.AutoDeploy)
 			}
 			fmt.Printf("  Keep Releases:   %d\n", app.KeepReleases)
+			fmt.Printf("  Draft:           %v\n", app.IsDraft)
+			fmt.Printf("  Deploy Ready:    %v\n", app.DeployReady)
+			if len(app.ValidationErrors) > 0 {
+				fmt.Printf("  Validation Issues:\n")
+				for _, ve := range app.ValidationErrors {
+					fmt.Printf("    - %s: %s\n", ve.Field, ve.Message)
+				}
+			}
 			fmt.Printf("  Created At:      %s\n", app.CreatedAt.Format(time.RFC3339))
 			return nil
 		},

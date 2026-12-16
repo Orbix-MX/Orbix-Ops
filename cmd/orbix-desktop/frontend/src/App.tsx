@@ -58,6 +58,7 @@ export default function App() {
   const [desktopBuild, setDesktopBuild] = useState<DesktopBuildInfo | null>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
   const [selectedApp, setSelectedApp] = useState<ApplicationDTO | null>(null);
+  const [editingDraft, setEditingDraft] = useState<ApplicationDTO | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "ok" | "err" } | null>(null);
 
   useEffect(() => {
@@ -168,7 +169,10 @@ export default function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => setScreen(item.id)}
+                onClick={() => {
+                  if (item.id === "wizard") setEditingDraft(null);
+                  setScreen(item.id);
+                }}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                   active
                     ? "bg-indigo-600 text-white"
@@ -267,7 +271,10 @@ export default function App() {
               setSelectedApp(a);
               setScreen("app-detail");
             }}
-            onNewApp={() => setScreen("wizard")}
+            onNewApp={() => {
+              setEditingDraft(null);
+              setScreen("wizard");
+            }}
             onRefresh={refreshAll}
           />
         )}
@@ -279,7 +286,14 @@ export default function App() {
               setSelectedApp(a);
               setScreen("app-detail");
             }}
-            onNewApp={() => setScreen("wizard")}
+            onEditDraft={(a) => {
+              setEditingDraft(a);
+              setScreen("wizard");
+            }}
+            onNewApp={() => {
+              setEditingDraft(null);
+              setScreen("wizard");
+            }}
             onRefresh={refreshAll}
             notify={notify}
           />
@@ -287,12 +301,17 @@ export default function App() {
 
         {screen === "wizard" && (
           <NewAppWizardView
+            editingApp={editingDraft}
             onCreated={(created) => {
+              setEditingDraft(null);
               refreshAll();
               setSelectedApp(created);
               setScreen("app-detail");
             }}
-            onCancel={() => setScreen("apps")}
+            onCancel={() => {
+              setEditingDraft(null);
+              setScreen("apps");
+            }}
             notify={notify}
           />
         )}
@@ -301,6 +320,10 @@ export default function App() {
           <AppDetailView
             app={selectedApp}
             onBack={() => setScreen("apps")}
+            onEditDraft={(a) => {
+              setEditingDraft(a);
+              setScreen("wizard");
+            }}
             onRefreshApps={refreshAll}
             notify={notify}
           />

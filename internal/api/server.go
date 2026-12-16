@@ -272,6 +272,7 @@ func (s *AdminServer) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		RestartPolicy:  core.RestartPolicy(req.RestartPolicy),
 		AutoDeploy:     req.AutoDeploy,
 		KeepReleases:   req.KeepReleases,
+		IsDraft:        req.IsDraft,
 	}
 	if req.HealthCheck != nil {
 		app.HealthCheck = core.HealthCheckConfig{
@@ -321,6 +322,7 @@ func (s *AdminServer) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 		DesiredPort:    req.DesiredPort,
 		AutoDeploy:     req.AutoDeploy,
 		KeepReleases:   req.KeepReleases,
+		IsDraft:        req.IsDraft,
 	}
 	if req.SourceType != nil {
 		st := core.SourceType(*req.SourceType)
@@ -438,6 +440,22 @@ func (s *AdminServer) toApplicationDTO(app core.Application) contracts.Applicati
 	if s.deploy != nil {
 		observedStatus, pid, port = s.deploy.ObservedState(app.ID)
 	}
+	var issues []core.ValidationIssue
+	if s.apps != nil {
+		issues = s.apps.ValidateForDeploy(app)
+	} else {
+		issues = app.ValidationIssues()
+	}
+	var valErrDTOs []contracts.ValidationIssueDTO
+	if len(issues) > 0 {
+		valErrDTOs = make([]contracts.ValidationIssueDTO, 0, len(issues))
+		for _, iss := range issues {
+			valErrDTOs = append(valErrDTOs, contracts.ValidationIssueDTO{
+				Field:   iss.Field,
+				Message: iss.Message,
+			})
+		}
+	}
 	return contracts.ApplicationDTO{
 		ID:             app.ID,
 		Name:           app.Name,
@@ -468,6 +486,9 @@ func (s *AdminServer) toApplicationDTO(app core.Application) contracts.Applicati
 		ActiveDeploymentID: app.ActiveDeploymentID,
 		AutoDeploy:         app.AutoDeploy,
 		KeepReleases:       app.KeepReleases,
+		IsDraft:            app.IsDraft,
+		DeployReady:        len(valErrDTOs) == 0,
+		ValidationErrors:   valErrDTOs,
 		CreatedAt:          app.CreatedAt,
 		UpdatedAt:          app.UpdatedAt,
 	}

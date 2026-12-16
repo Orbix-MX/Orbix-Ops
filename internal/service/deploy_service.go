@@ -126,6 +126,12 @@ func (s *DeploymentService) Deploy(ctx context.Context, actor, appIDOrName strin
 	if err != nil {
 		return core.Deployment{}, err
 	}
+	if issues := s.apps.ValidateForDeploy(app); len(issues) > 0 {
+		return core.Deployment{}, core.NewValidationError(
+			issues[0].Field,
+			fmt.Sprintf("cannot deploy %q until all configuration is valid: %s", app.Name, issues[0].Message),
+		)
+	}
 	if !s.acquireAppLock(app.ID) {
 		return core.Deployment{}, fmt.Errorf("%w: another deployment is already in progress for %q", core.ErrConflict, app.Name)
 	}
@@ -386,6 +392,7 @@ func (s *DeploymentService) Deploy(ctx context.Context, actor, appIDOrName strin
 
 	app.ActiveDeploymentID = dep.ID
 	app.DesiredState = core.DesiredStateRunning
+	app.IsDraft = false
 	app.UpdatedAt = time.Now().UTC()
 	if _, err := s.appRepo.UpdateApplication(ctx, app); err != nil {
 		return failDeploy(fmt.Errorf("persist active deployment: %w", err))
@@ -418,6 +425,9 @@ func (s *DeploymentService) StartApp(ctx context.Context, actor, appIDOrName str
 		return inst, nil
 	}
 	if app.ActiveDeploymentID == "" {
+		if app.IsDraft {
+			return core.ProcessInstance{}, fmt.Errorf("%w: application %q is a draft and has no deployed release yet", core.ErrConflict, app.Name)
+		}
 		return core.ProcessInstance{}, fmt.Errorf("%w: application %q has no deployed release yet; run 'orbix deploy %s' first", core.ErrConflict, app.Name, app.Name)
 	}
 	if err := s.startExistingDeployment(ctx, app, app.ActiveDeploymentID); err != nil {

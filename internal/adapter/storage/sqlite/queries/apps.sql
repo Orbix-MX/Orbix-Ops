@@ -6,7 +6,7 @@ INSERT INTO applications (
     deploy_strategy, desired_port,
     health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries,
     restart_policy, desired_state, active_deployment_id,
-    auto_deploy, keep_releases, created_at, updated_at
+    auto_deploy, keep_releases, is_draft, created_at, updated_at
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?,
@@ -14,7 +14,7 @@ INSERT INTO applications (
     ?, ?,
     ?, ?, ?, ?,
     ?, ?, ?,
-    ?, ?, ?, ?
+    ?, ?, ?, ?, ?
 )
 RETURNING *;
 
@@ -51,6 +51,7 @@ SET description = ?,
     active_deployment_id = ?,
     auto_deploy = ?,
     keep_releases = ?,
+    is_draft = ?,
     updated_at = ?
 WHERE id = ?
 RETURNING *;

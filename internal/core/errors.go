@@ -13,6 +13,12 @@ var (
 	ErrConflict          = errors.New("conflict")
 )
 
+// ValidationIssue describes a single field validation error without stopping at the first error.
+type ValidationIssue struct {
+	Field   string
+	Message string
+}
+
 // ValidationError wraps ErrValidation with a specific field and reason.
 type ValidationError struct {
 	Field   string

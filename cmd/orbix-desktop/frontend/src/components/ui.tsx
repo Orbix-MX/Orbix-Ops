@@ -185,6 +185,7 @@ export function statusTone(status: string): "success" | "warn" | "danger" | "inf
       return "info";
     case "queued":
     case "pending":
+    case "draft":
     case "local_only":
     case "degraded":
       return "warn";

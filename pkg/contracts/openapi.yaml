@@ -64,6 +64,15 @@ components:
         active_deployment_id: { type: string }
         auto_deploy: { type: boolean }
         keep_releases: { type: integer }
+        is_draft: { type: boolean, description: True when saved as a draft allowing incomplete configuration }
+        deploy_ready: { type: boolean, description: True only when all domain and host prerequisites pass validation }
+        validation_errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 paths:

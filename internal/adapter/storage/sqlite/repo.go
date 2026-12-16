@@ -59,6 +59,7 @@ func (s *Store) CreateApplication(ctx context.Context, app core.Application) (co
 		ActiveDeploymentID:     nullString(app.ActiveDeploymentID),
 		AutoDeploy:             boolToInt(app.AutoDeploy),
 		KeepReleases:           int64(app.KeepReleases),
+		IsDraft:                boolToInt(app.IsDraft),
 		CreatedAt:              formatTime(app.CreatedAt),
 		UpdatedAt:              formatTime(app.UpdatedAt),
 	})
@@ -128,6 +129,7 @@ func (s *Store) UpdateApplication(ctx context.Context, app core.Application) (co
 		ActiveDeploymentID:     nullString(app.ActiveDeploymentID),
 		AutoDeploy:             boolToInt(app.AutoDeploy),
 		KeepReleases:           int64(app.KeepReleases),
+		IsDraft:                boolToInt(app.IsDraft),
 		UpdatedAt:              formatTime(app.UpdatedAt),
 		ID:                     app.ID,
 	})
@@ -245,6 +247,7 @@ func toCoreApplication(r sqlcgen.Application) (core.Application, error) {
 		ActiveDeploymentID: r.ActiveDeploymentID.String,
 		AutoDeploy:         r.AutoDeploy == 1,
 		KeepReleases:       int(r.KeepReleases),
+		IsDraft:            r.IsDraft == 1,
 		CreatedAt:          createdAt,
 		UpdatedAt:          updatedAt,
 	}, nil

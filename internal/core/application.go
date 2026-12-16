@@ -79,6 +79,7 @@ type Application struct {
 	ActiveDeploymentID string
 	AutoDeploy         bool
 	KeepReleases       int
+	IsDraft            bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -136,7 +137,7 @@ func (a *Application) ApplyDefaults() {
 	if a.RestartPolicy == "" {
 		a.RestartPolicy = RestartOnFailure
 	}
-	if a.DesiredState == "" {
+	if a.DesiredState == "" || a.IsDraft {
 		a.DesiredState = DesiredStateStopped
 	}
 	if a.KeepReleases == 0 {
@@ -149,35 +150,126 @@ func (a Application) IsLocalSource() bool {
 	return a.SourceType == SourceLocal
 }
 
+// ValidationIssues evaluates all domain invariants required before an application can be finalized or deployed.
+func (a Application) ValidationIssues() []ValidationIssue {
+	var issues []ValidationIssue
+	add := func(field, msg string) {
+		issues = append(issues, ValidationIssue{Field: field, Message: msg})
+	}
+	addErr := func(err error) {
+		if err == nil {
+			return
+		}
+		if ve, ok := err.(ValidationError); ok {
+			add(ve.Field, ve.Message)
+		} else {
+			add("", err.Error())
+		}
+	}
+
+	if !appNameRegexp.MatchString(a.Name) {
+		add("name", "must be 1-63 lowercase alphanumeric characters or hyphens, starting and ending with alphanumeric")
+	}
+
+	switch a.SourceType {
+	case SourceGit:
+		addErr(validateRepoURL(a.RepoURL))
+		if a.LocalPath != "" {
+			add("local_path", "must be empty when source_type is git")
+		}
+		if a.Branch == "" || strings.ContainsAny(a.Branch, " \t\r\n") || strings.HasPrefix(a.Branch, "-") {
+			add("branch", "invalid git branch name")
+		}
+	case SourceLocal:
+		addErr(validateLocalPath(a.LocalPath))
+		if a.RepoURL != "" {
+			add("repo_url", "must be empty when source_type is local")
+		}
+		if a.AutoDeploy {
+			add("auto_deploy", "webhooks and auto_deploy are not supported for local folder applications")
+		}
+	default:
+		add("source_type", "must be one of: git, local")
+	}
+
+	switch a.RuntimeType {
+	case RuntimeAuto, RuntimePython, RuntimeGo:
+	default:
+		add("runtime_type", "must be one of: auto, python, go")
+	}
+
+	addErr(validateWorkingDir(a.WorkingDir))
+
+	switch a.DeployStrategy {
+	case StrategyBlueGreen, StrategyRecreate:
+	default:
+		add("deploy_strategy", "must be one of: blue-green, recreate")
+	}
+
+	if a.DesiredPort < 0 || a.DesiredPort > 65535 {
+		add("desired_port", "must be 0 (auto) or between 1 and 65535")
+	}
+
+	if !strings.HasPrefix(a.HealthCheck.Path, "/") {
+		add("health_check.path", "must start with '/'")
+	}
+	if a.HealthCheck.IntervalSec <= 0 || a.HealthCheck.IntervalSec > 3600 {
+		add("health_check.interval_sec", "must be between 1 and 3600")
+	}
+	if a.HealthCheck.TimeoutSec <= 0 || a.HealthCheck.TimeoutSec > 300 {
+		add("health_check.timeout_sec", "must be between 1 and 300")
+	}
+	if a.HealthCheck.Retries <= 0 || a.HealthCheck.Retries > 30 {
+		add("health_check.retries", "must be between 1 and 30")
+	}
+
+	switch a.RestartPolicy {
+	case RestartAlways, RestartOnFailure, RestartNever:
+	default:
+		add("restart_policy", "must be one of: always, on-failure, never")
+	}
+
+	switch a.DesiredState {
+	case DesiredStateRunning, DesiredStateStopped:
+	default:
+		add("desired_state", "must be one of: running, stopped")
+	}
+
+	if a.KeepReleases < 1 || a.KeepReleases > 50 {
+		add("keep_releases", "must be between 1 and 50")
+	}
+
+	return issues
+}
+
 // Validate enforces domain invariants and security boundaries (no creds in repo URL, no path traversal).
 func (a Application) Validate() error {
+	if issues := a.ValidationIssues(); len(issues) > 0 {
+		return NewValidationError(issues[0].Field, issues[0].Message)
+	}
+	return nil
+}
+
+// ValidateDraft enforces minimal persistence and security invariants so an incomplete application
+// can be saved safely as a draft without allowing embedded secrets, path traversal, or invalid DB enums.
+func (a Application) ValidateDraft() error {
 	if !appNameRegexp.MatchString(a.Name) {
 		return NewValidationError("name", "must be 1-63 lowercase alphanumeric characters or hyphens, starting and ending with alphanumeric")
 	}
 
 	switch a.SourceType {
-	case SourceGit:
-		if err := validateRepoURL(a.RepoURL); err != nil {
-			return err
-		}
-		if a.LocalPath != "" {
-			return NewValidationError("local_path", "must be empty when source_type is git")
-		}
-		if a.Branch == "" || strings.ContainsAny(a.Branch, " \t\r\n") || strings.HasPrefix(a.Branch, "-") {
-			return NewValidationError("branch", "invalid git branch name")
-		}
-	case SourceLocal:
-		if err := validateLocalPath(a.LocalPath); err != nil {
-			return err
-		}
-		if a.RepoURL != "" {
-			return NewValidationError("repo_url", "must be empty when source_type is local")
-		}
-		if a.AutoDeploy {
-			return NewValidationError("auto_deploy", "webhooks and auto_deploy are not supported for local folder applications")
-		}
+	case SourceGit, SourceLocal:
 	default:
 		return NewValidationError("source_type", "must be one of: git, local")
+	}
+
+	if a.RepoURL != "" {
+		if u, err := url.Parse(a.RepoURL); err == nil && u.User != nil {
+			return NewValidationError("repo_url", "must not contain embedded credentials; store tokens in Secret Manager")
+		}
+	}
+	if strings.ContainsRune(a.LocalPath, 0) {
+		return NewValidationError("local_path", "contains invalid null character")
 	}
 
 	switch a.RuntimeType {
@@ -200,9 +292,6 @@ func (a Application) Validate() error {
 		return NewValidationError("desired_port", "must be 0 (auto) or between 1 and 65535")
 	}
 
-	if !strings.HasPrefix(a.HealthCheck.Path, "/") {
-		return NewValidationError("health_check.path", "must start with '/'")
-	}
 	if a.HealthCheck.IntervalSec <= 0 || a.HealthCheck.IntervalSec > 3600 {
 		return NewValidationError("health_check.interval_sec", "must be between 1 and 3600")
 	}
@@ -219,10 +308,8 @@ func (a Application) Validate() error {
 		return NewValidationError("restart_policy", "must be one of: always, on-failure, never")
 	}
 
-	switch a.DesiredState {
-	case DesiredStateRunning, DesiredStateStopped:
-	default:
-		return NewValidationError("desired_state", "must be one of: running, stopped")
+	if a.DesiredState != DesiredStateStopped {
+		return NewValidationError("desired_state", "draft applications must remain stopped")
 	}
 
 	if a.KeepReleases < 1 || a.KeepReleases > 50 {

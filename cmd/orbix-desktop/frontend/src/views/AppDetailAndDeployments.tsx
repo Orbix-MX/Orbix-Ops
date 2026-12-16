@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   Globe,
   KeyRound,
+  Pencil,
   Play,
   RefreshCw,
   Rocket,
@@ -23,7 +26,9 @@ import {
   WebhookStatusResponse,
   formatBytes,
   formatUptime,
+  formatValidationErrors,
   getBridge,
+  isAppDeployReady,
   subscribeLogs,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, Select, statusTone } from "../components/ui";
@@ -31,15 +36,19 @@ import { Badge, Button, Card, Input, Label, Select, statusTone } from "../compon
 export function AppDetailView({
   app,
   onBack,
+  onEditDraft,
   onRefreshApps,
   notify,
 }: {
   app: ApplicationDTO;
   onBack: () => void;
+  onEditDraft: (app: ApplicationDTO) => void;
   onRefreshApps: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
 }) {
   const isLocal = app.source_type === "local";
+  const deployReady = isAppDeployReady(app);
+  const invalidSummary = formatValidationErrors(app);
   const [tab, setTab] = useState<"overview" | "deployments" | "logs" | "env" | "domains" | "webhook">("overview");
   const [metrics, setMetrics] = useState<ProcessMetricsDTO | null>(null);
   const [deployments, setDeployments] = useState<DeploymentDTO[]>([]);
@@ -118,22 +127,38 @@ export function AppDetailView({
             <ArrowLeft className="h-4 w-4" /> Apps
           </Button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl font-semibold">{app.name}</h1>
               <Badge tone="info">{app.runtime_type}</Badge>
               {isLocal && <Badge tone="neutral">local folder</Badge>}
-              <Badge tone={statusTone(metrics?.status || app.status || "stopped")}>
-                {metrics?.status || app.status || "stopped"}
-              </Badge>
+              {app.is_draft && <Badge tone="warn">draft</Badge>}
+              {!deployReady && <Badge tone="danger">incomplete</Badge>}
+              {!app.is_draft && (
+                <Badge tone={statusTone(metrics?.status || app.status || "stopped")}>
+                  {metrics?.status || app.status || "stopped"}
+                </Badge>
+              )}
             </div>
             <p className="text-xs font-mono text-slate-500">
-              {isLocal ? app.local_path : `${app.repo_url} (${app.branch})`}
+              {isLocal
+                ? app.local_path || "(no local path configured)"
+                : `${app.repo_url || "(no repository URL)"} (${app.branch || "-"})`}
             </p>
           </div>
         </div>
         <div className="flex gap-2">
+          {app.is_draft && (
+            <Button variant="secondary" disabled={busy} onClick={() => onEditDraft(app)}>
+              <Pencil className="h-4 w-4" /> Edit Draft
+            </Button>
+          )}
           <Button
-            disabled={busy}
+            disabled={busy || !deployReady}
+            title={
+              !deployReady
+                ? `Cannot deploy until all fields are valid: ${invalidSummary}`
+                : "Build and deploy application"
+            }
             onClick={() =>
               runOp(async () => {
                 await getBridge().DeployApp(app.name);
@@ -144,7 +169,7 @@ export function AppDetailView({
           </Button>
           <Button
             variant="secondary"
-            disabled={busy}
+            disabled={busy || Boolean(app.is_draft) || !app.active_deployment_id}
             onClick={() =>
               runOp(async () => {
                 await getBridge().RestartApp(app.name);
@@ -168,7 +193,7 @@ export function AppDetailView({
           ) : (
             <Button
               variant="secondary"
-              disabled={busy}
+              disabled={busy || Boolean(app.is_draft) || !app.active_deployment_id}
               onClick={() =>
                 runOp(async () => {
                   await getBridge().StartApp(app.name);
@@ -180,6 +205,65 @@ export function AppDetailView({
           )}
         </div>
       </div>
+
+      {(app.is_draft || !deployReady) && (
+        <div
+          className={`rounded-xl border p-4 text-sm space-y-2 ${
+            !deployReady
+              ? "border-amber-500/40 bg-amber-500/10"
+              : "border-indigo-500/40 bg-indigo-500/10"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold">
+              {!deployReady ? (
+                <>
+                  <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
+                  <span className="text-amber-700 dark:text-amber-300">
+                    {app.is_draft
+                      ? "Draft application — complete all required fields before deploying"
+                      : "Configuration invalid — deployment is blocked until fixed"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-indigo-500 shrink-0" />
+                  <span className="text-indigo-700 dark:text-indigo-300">
+                    Draft configuration is valid and ready to finalize or deploy
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => onEditDraft(app)}>
+                <Pencil className="h-3.5 w-3.5" /> Edit Configuration
+              </Button>
+              {app.is_draft && deployReady && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    runOp(async () => {
+                      await getBridge().UpdateApp(app.name, { is_draft: false });
+                    }, `Finalized "${app.name}"`)
+                  }
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Mark Ready
+                </Button>
+              )}
+            </div>
+          </div>
+          {!deployReady && app.validation_errors && app.validation_errors.length > 0 && (
+            <ul className="list-disc pl-5 text-xs font-mono text-slate-700 dark:text-slate-300 space-y-0.5">
+              {app.validation_errors.map((ve, idx) => (
+                <li key={`${ve.field}-${idx}`}>
+                  <strong>{ve.field}</strong>: {ve.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-1 border-b pb-2 overflow-x-auto">
@@ -580,6 +664,9 @@ export function DeploymentsView({
     if (selected) load(selected);
   }, [selected]);
 
+  const selectedApp = apps.find((a) => a.name === selected) || null;
+  const selectedDeployReady = selectedApp ? isAppDeployReady(selectedApp) : false;
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
@@ -589,11 +676,17 @@ export function DeploymentsView({
             {apps.map((a) => (
               <option key={a.id} value={a.name}>
                 {a.name}
+                {a.is_draft ? " (draft)" : ""}
               </option>
             ))}
           </Select>
           <Button
-            disabled={busy || !selected}
+            disabled={busy || !selected || !selectedDeployReady}
+            title={
+              selectedApp && !selectedDeployReady
+                ? `Cannot deploy until valid: ${formatValidationErrors(selectedApp)}`
+                : "Deploy now"
+            }
             onClick={async () => {
               setBusy(true);
               try {
@@ -629,6 +722,18 @@ export function DeploymentsView({
           </Button>
         </div>
       </div>
+
+      {selectedApp && !selectedDeployReady && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-1">
+          <div className="flex items-center gap-2 font-semibold text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            Deployment disabled for "{selectedApp.name}" until all fields are valid:
+          </div>
+          <div className="font-mono text-slate-700 dark:text-slate-300 pl-6">
+            {formatValidationErrors(selectedApp)}
+          </div>
+        </div>
+      )}
 
       <Card className="overflow-hidden">
         <table className="w-full text-sm text-left">

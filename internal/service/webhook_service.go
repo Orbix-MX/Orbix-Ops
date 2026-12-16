@@ -343,6 +343,24 @@ func (s *WebhookService) HandleGitHubDelivery(ctx context.Context, appID, delive
 		return WebhookDeliveryResult{Status: core.WebhookIgnored, Message: "auto_deploy is disabled", Branch: branch, CommitSHA: pushPayload.After}, nil
 	}
 
+	if app.IsDraft || len(s.apps.ValidateForDeploy(app)) > 0 {
+		reason := "application is a draft or has invalid configuration"
+		_, _ = s.repo.InsertWebhookEvent(ctx, core.WebhookEvent{
+			ID:             uuid.NewString(),
+			AppID:          app.ID,
+			DeliveryID:     deliveryID,
+			Provider:       "github",
+			EventType:      eventType,
+			Branch:         branch,
+			CommitSHA:      pushPayload.After,
+			SignatureValid: true,
+			Status:         core.WebhookIgnored,
+			Reason:         reason,
+			ReceivedAt:     time.Now().UTC(),
+		})
+		return WebhookDeliveryResult{Status: core.WebhookIgnored, Message: reason, Branch: branch, CommitSHA: pushPayload.After}, nil
+	}
+
 	// Atomically claim delivery_id before enqueueing job to prevent race-condition duplicates.
 	_, err = s.repo.InsertWebhookEvent(ctx, core.WebhookEvent{
 		ID:             uuid.NewString(),
@@ -544,6 +562,24 @@ func (s *WebhookService) HandleAzureDevOpsDelivery(ctx context.Context, appID, a
 			ReceivedAt:     time.Now().UTC(),
 		})
 		return WebhookDeliveryResult{Status: core.WebhookIgnored, Message: "auto_deploy is disabled", Branch: app.Branch, CommitSHA: matchedSHA}, nil
+	}
+
+	if app.IsDraft || len(s.apps.ValidateForDeploy(app)) > 0 {
+		reason := "application is a draft or has invalid configuration"
+		_, _ = s.repo.InsertWebhookEvent(ctx, core.WebhookEvent{
+			ID:             uuid.NewString(),
+			AppID:          app.ID,
+			DeliveryID:     deliveryID,
+			Provider:       "azure",
+			EventType:      eventType,
+			Branch:         app.Branch,
+			CommitSHA:      matchedSHA,
+			SignatureValid: true,
+			Status:         core.WebhookIgnored,
+			Reason:         reason,
+			ReceivedAt:     time.Now().UTC(),
+		})
+		return WebhookDeliveryResult{Status: core.WebhookIgnored, Message: reason, Branch: app.Branch, CommitSHA: matchedSHA}, nil
 	}
 
 	_, err = s.repo.InsertWebhookEvent(ctx, core.WebhookEvent{

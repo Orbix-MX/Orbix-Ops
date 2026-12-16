@@ -51,6 +51,11 @@ export interface HealthCheckDTO {
   retries: number;
 }
 
+export interface ValidationIssueDTO {
+  field: string;
+  message: string;
+}
+
 export interface ApplicationDTO {
   id: string;
   name: string;
@@ -76,6 +81,9 @@ export interface ApplicationDTO {
   active_deployment_id?: string;
   auto_deploy: boolean;
   keep_releases: number;
+  is_draft?: boolean;
+  deploy_ready?: boolean;
+  validation_errors?: ValidationIssueDTO[];
   created_at: string;
   updated_at: string;
 }
@@ -99,6 +107,28 @@ export interface CreateApplicationRequest {
   restart_policy?: string;
   auto_deploy?: boolean;
   keep_releases?: number;
+  is_draft?: boolean;
+}
+
+export interface UpdateApplicationRequest {
+  description?: string;
+  source_type?: "git" | "local";
+  local_path?: string;
+  repo_url?: string;
+  branch?: string;
+  runtime_type?: string;
+  runtime_version?: string;
+  working_dir?: string;
+  install_cmd?: string;
+  build_cmd?: string;
+  start_cmd?: string;
+  deploy_strategy?: string;
+  desired_port?: number;
+  health_check?: Partial<HealthCheckDTO>;
+  restart_policy?: string;
+  auto_deploy?: boolean;
+  keep_releases?: number;
+  is_draft?: boolean;
 }
 
 export interface DeploymentDTO {
@@ -303,6 +333,7 @@ interface WailsDesktopApp {
   GetApp(idOrName: string): Promise<ApplicationDTO>;
   SelectDirectory(title: string): Promise<string>;
   CreateApp(req: CreateApplicationRequest): Promise<ApplicationDTO>;
+  UpdateApp(idOrName: string, req: UpdateApplicationRequest): Promise<ApplicationDTO>;
   DeleteApp(idOrName: string): Promise<void>;
   DeployApp(idOrName: string): Promise<DeploymentDTO>;
   ListDeployments(idOrName: string, limit: number): Promise<{ items: DeploymentDTO[]; total: number }>;
@@ -376,6 +407,19 @@ export function formatBytes(bytes: number): string {
     idx++;
   }
   return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
+
+export function isAppDeployReady(app: ApplicationDTO): boolean {
+  if (typeof app.deploy_ready === "boolean") {
+    return app.deploy_ready;
+  }
+  return !(app.validation_errors && app.validation_errors.length > 0);
+}
+
+export function formatValidationErrors(app: ApplicationDTO): string {
+  const errs = app.validation_errors || [];
+  if (errs.length === 0) return "";
+  return errs.map((e) => (e.field ? `${e.field}: ${e.message}` : e.message)).join("; ");
 }
 
 export function formatUptime(sec: number): string {

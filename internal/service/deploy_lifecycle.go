@@ -377,7 +377,7 @@ func (s *DeploymentService) recoverPendingAppsOnce(ctx context.Context) (recover
 		if ctx.Err() != nil {
 			return recoveredCount, failedCount
 		}
-		if app.DesiredState != core.DesiredStateRunning || app.ActiveDeploymentID == "" {
+		if app.IsDraft || app.DesiredState != core.DesiredStateRunning || app.ActiveDeploymentID == "" {
 			continue
 		}
 		if inst, ok := s.procMgr.ActiveInstance(app.ID); ok && inst.Status == core.ProcessRunning {

@@ -53,33 +53,41 @@ type HealthCheckDTO struct {
 	Retries     int    `json:"retries"`
 }
 
+type ValidationIssueDTO struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
 type ApplicationDTO struct {
-	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
-	Description        string         `json:"description"`
-	SourceType         string         `json:"source_type"`
-	LocalPath          string         `json:"local_path,omitempty"`
-	RepoURL            string         `json:"repo_url,omitempty"`
-	Branch             string         `json:"branch,omitempty"`
-	RuntimeType        string         `json:"runtime_type"`
-	RuntimeVersion     string         `json:"runtime_version"`
-	WorkingDir         string         `json:"working_dir"`
-	InstallCmd         string         `json:"install_cmd"`
-	BuildCmd           string         `json:"build_cmd"`
-	StartCmd           string         `json:"start_cmd"`
-	DeployStrategy     string         `json:"deploy_strategy"`
-	DesiredPort        int            `json:"desired_port"`
-	HealthCheck        HealthCheckDTO `json:"health_check"`
-	RestartPolicy      string         `json:"restart_policy"`
-	DesiredState       string         `json:"desired_state"`
-	Status             string         `json:"status"`
-	PID                int            `json:"pid,omitempty"`
-	Port               int            `json:"port,omitempty"`
-	ActiveDeploymentID string         `json:"active_deployment_id,omitempty"`
-	AutoDeploy         bool           `json:"auto_deploy"`
-	KeepReleases       int            `json:"keep_releases"`
-	CreatedAt          time.Time      `json:"created_at"`
-	UpdatedAt          time.Time      `json:"updated_at"`
+	ID                 string               `json:"id"`
+	Name               string               `json:"name"`
+	Description        string               `json:"description"`
+	SourceType         string               `json:"source_type"`
+	LocalPath          string               `json:"local_path,omitempty"`
+	RepoURL            string               `json:"repo_url,omitempty"`
+	Branch             string               `json:"branch,omitempty"`
+	RuntimeType        string               `json:"runtime_type"`
+	RuntimeVersion     string               `json:"runtime_version"`
+	WorkingDir         string               `json:"working_dir"`
+	InstallCmd         string               `json:"install_cmd"`
+	BuildCmd           string               `json:"build_cmd"`
+	StartCmd           string               `json:"start_cmd"`
+	DeployStrategy     string               `json:"deploy_strategy"`
+	DesiredPort        int                  `json:"desired_port"`
+	HealthCheck        HealthCheckDTO       `json:"health_check"`
+	RestartPolicy      string               `json:"restart_policy"`
+	DesiredState       string               `json:"desired_state"`
+	Status             string               `json:"status"`
+	PID                int                  `json:"pid,omitempty"`
+	Port               int                  `json:"port,omitempty"`
+	ActiveDeploymentID string               `json:"active_deployment_id,omitempty"`
+	AutoDeploy         bool                 `json:"auto_deploy"`
+	KeepReleases       int                  `json:"keep_releases"`
+	IsDraft            bool                 `json:"is_draft"`
+	DeployReady        bool                 `json:"deploy_ready"`
+	ValidationErrors   []ValidationIssueDTO `json:"validation_errors,omitempty"`
+	CreatedAt          time.Time            `json:"created_at"`
+	UpdatedAt          time.Time            `json:"updated_at"`
 }
 
 type CreateApplicationRequest struct {
@@ -101,6 +109,7 @@ type CreateApplicationRequest struct {
 	RestartPolicy  string          `json:"restart_policy,omitempty"`
 	AutoDeploy     bool            `json:"auto_deploy,omitempty"`
 	KeepReleases   int             `json:"keep_releases,omitempty"`
+	IsDraft        bool            `json:"is_draft,omitempty"`
 }
 
 type UpdateApplicationRequest struct {
@@ -121,6 +130,7 @@ type UpdateApplicationRequest struct {
 	RestartPolicy  *string         `json:"restart_policy,omitempty"`
 	AutoDeploy     *bool           `json:"auto_deploy,omitempty"`
 	KeepReleases   *int            `json:"keep_releases,omitempty"`
+	IsDraft        *bool           `json:"is_draft,omitempty"`
 }
 
 type ApplicationListResponse struct {

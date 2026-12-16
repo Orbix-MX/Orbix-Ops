@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,21 @@ func NewApplicationService(repo AppRepository, audit AuditRecorder, logger *slog
 	}
 }
 
+// ValidateForDeploy evaluates all domain and host-level prerequisites required before deploying an application.
+func (s *ApplicationService) ValidateForDeploy(app core.Application) []core.ValidationIssue {
+	issues := app.ValidationIssues()
+	if app.IsLocalSource() && app.LocalPath != "" && filepath.IsAbs(app.LocalPath) {
+		if err := validateHostLocalDir(app.LocalPath); err != nil {
+			if ve, ok := err.(core.ValidationError); ok {
+				issues = append(issues, core.ValidationIssue{Field: ve.Field, Message: ve.Message})
+			} else {
+				issues = append(issues, core.ValidationIssue{Field: "local_path", Message: err.Error()})
+			}
+		}
+	}
+	return issues
+}
+
 func (s *ApplicationService) Create(ctx context.Context, actor string, app core.Application) (core.Application, error) {
 	now := time.Now().UTC()
 	app.ID = uuid.NewString()
@@ -53,12 +69,19 @@ func (s *ApplicationService) Create(ctx context.Context, actor string, app core.
 	app.UpdatedAt = now
 	app.ApplyDefaults()
 
-	if err := app.Validate(); err != nil {
-		return core.Application{}, err
-	}
-	if app.IsLocalSource() {
-		if err := validateHostLocalDir(app.LocalPath); err != nil {
+	if app.IsDraft {
+		app.DesiredState = core.DesiredStateStopped
+		if err := app.ValidateDraft(); err != nil {
 			return core.Application{}, err
+		}
+	} else {
+		if err := app.Validate(); err != nil {
+			return core.Application{}, err
+		}
+		if app.IsLocalSource() {
+			if err := validateHostLocalDir(app.LocalPath); err != nil {
+				return core.Application{}, err
+			}
 		}
 	}
 
@@ -72,6 +95,7 @@ func (s *ApplicationService) Create(ctx context.Context, actor string, app core.
 		"name":        created.Name,
 		"source_type": created.SourceType,
 		"runtime":     created.RuntimeType,
+		"is_draft":    created.IsDraft,
 	}
 	if created.IsLocalSource() {
 		auditMeta["local_path"] = created.LocalPath
@@ -116,6 +140,7 @@ type ApplicationPatch struct {
 	RestartPolicy  *core.RestartPolicy
 	AutoDeploy     *bool
 	KeepReleases   *int
+	IsDraft        *bool
 }
 
 func (s *ApplicationService) Update(ctx context.Context, actor, idOrName string, patch ApplicationPatch) (core.Application, error) {
@@ -182,14 +207,27 @@ func (s *ApplicationService) Update(ctx context.Context, actor, idOrName string,
 	if patch.KeepReleases != nil {
 		existing.KeepReleases = *patch.KeepReleases
 	}
+	if patch.IsDraft != nil {
+		if *patch.IsDraft && existing.ActiveDeploymentID != "" {
+			return core.Application{}, core.NewValidationError("is_draft", "cannot mark an already deployed application as draft")
+		}
+		existing.IsDraft = *patch.IsDraft
+	}
 
 	existing.ApplyDefaults()
-	if err := existing.Validate(); err != nil {
-		return core.Application{}, err
-	}
-	if existing.IsLocalSource() {
-		if err := validateHostLocalDir(existing.LocalPath); err != nil {
+	if existing.IsDraft {
+		existing.DesiredState = core.DesiredStateStopped
+		if err := existing.ValidateDraft(); err != nil {
 			return core.Application{}, err
+		}
+	} else {
+		if err := existing.Validate(); err != nil {
+			return core.Application{}, err
+		}
+		if existing.IsLocalSource() {
+			if err := validateHostLocalDir(existing.LocalPath); err != nil {
+				return core.Application{}, err
+			}
 		}
 	}
 	existing.UpdatedAt = time.Now().UTC()
@@ -200,7 +238,7 @@ func (s *ApplicationService) Update(ctx context.Context, actor, idOrName string,
 		return core.Application{}, err
 	}
 
-	s.recordAudit(ctx, actor, "application.update", "application", updated.ID, core.AuditSuccess, map[string]any{"name": updated.Name})
+	s.recordAudit(ctx, actor, "application.update", "application", updated.ID, core.AuditSuccess, map[string]any{"name": updated.Name, "is_draft": updated.IsDraft})
 	return updated, nil
 }
 

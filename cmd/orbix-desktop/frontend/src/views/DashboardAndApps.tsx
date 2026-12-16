@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   Box,
   CheckCircle2,
@@ -9,9 +10,11 @@ import {
   GitBranch,
   Globe,
   HardDrive,
+  Pencil,
   Play,
   Plus,
   Rocket,
+  Save,
   Search,
   Server,
   Square,
@@ -20,11 +23,15 @@ import {
 import {
   ApplicationDTO,
   DomainDTO,
+  EnvVarDTO,
   SystemInfoResponse,
   TunnelStatusDTO,
+  ValidationIssueDTO,
   formatBytes,
   formatUptime,
+  formatValidationErrors,
   getBridge,
+  isAppDeployReady,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, ProgressBar, Select, statusTone } from "../components/ui";
 
@@ -46,6 +53,7 @@ export function DashboardView({
   onRefresh: () => void;
 }) {
   const runningCount = apps.filter((a) => (a.status || "stopped") === "running").length;
+  const draftCount = apps.filter((a) => a.is_draft).length;
 
   return (
     <div className="space-y-6">
@@ -76,6 +84,7 @@ export function DashboardView({
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold">{apps.length}</span>
             <span className="text-xs text-emerald-500">{runningCount} active</span>
+            {draftCount > 0 && <span className="text-xs text-amber-500">{draftCount} draft</span>}
           </div>
         </Card>
 
@@ -175,17 +184,23 @@ export function DashboardView({
                     className="py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-lg cursor-pointer transition-colors"
                   >
                     <div>
-                      <div className="font-medium text-sm flex items-center gap-2">
+                      <div className="font-medium text-sm flex items-center gap-2 flex-wrap">
                         {app.name}
                         <Badge tone="info">{app.runtime_type}</Badge>
                         {app.source_type === "local" && <Badge tone="neutral">local</Badge>}
-                        <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                        {app.is_draft && <Badge tone="warn">draft</Badge>}
+                        {!isAppDeployReady(app) && <Badge tone="danger">incomplete</Badge>}
+                        {!app.is_draft && (
+                          <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                        )}
                         {app.desired_state === "running" && (app.status || "stopped") !== "running" && (
                           <Badge tone="warn">desired: running</Badge>
                         )}
                       </div>
                       <div className="text-xs text-slate-500 font-mono truncate max-w-md">
-                        {app.source_type === "local" ? app.local_path : app.repo_url}
+                        {app.source_type === "local"
+                          ? app.local_path || "(no local path configured)"
+                          : app.repo_url || "(no repository configured)"}
                       </div>
                     </div>
                     <ArrowRight className="h-4 w-4 text-slate-400" />
@@ -231,12 +246,14 @@ export function DashboardView({
 export function ApplicationsView({
   apps,
   onSelectApp,
+  onEditDraft,
   onNewApp,
   onRefresh,
   notify,
 }: {
   apps: ApplicationDTO[];
   onSelectApp: (app: ApplicationDTO) => void;
+  onEditDraft: (app: ApplicationDTO) => void;
   onNewApp: () => void;
   onRefresh: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
@@ -323,10 +340,12 @@ export function ApplicationsView({
             ) : (
               filtered.map((app) => {
                 const isLocal = app.source_type === "local";
+                const deployReady = isAppDeployReady(app);
+                const invalidSummary = formatValidationErrors(app);
                 return (
                 <tr key={app.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         onClick={() => onSelectApp(app)}
                         className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline text-left"
@@ -334,19 +353,33 @@ export function ApplicationsView({
                         {app.name}
                       </button>
                       {isLocal && <Badge tone="neutral">local</Badge>}
+                      {app.is_draft && <Badge tone="warn">draft</Badge>}
                     </div>
                     <div className="text-xs text-slate-500 font-mono truncate max-w-xs">
-                      {isLocal ? app.local_path : app.repo_url}
+                      {isLocal
+                        ? app.local_path || "(no local path)"
+                        : app.repo_url || "(no repository URL)"}
                     </div>
                   </td>
                   <td className="px-4 py-3">
                     <Badge tone="info">{app.runtime_type}</Badge>
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs">{isLocal ? "-" : app.branch}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{isLocal ? "-" : app.branch || "-"}</td>
                   <td className="px-4 py-3 text-xs">{app.deploy_strategy}</td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                      {app.is_draft ? (
+                        <>
+                          <Badge tone="warn">draft</Badge>
+                          {!deployReady && (
+                            <Badge tone="danger">
+                              incomplete ({app.validation_errors?.length || 1})
+                            </Badge>
+                          )}
+                        </>
+                      ) : (
+                        <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                      )}
                       {app.status === "running" && app.port ? (
                         <span className="font-mono text-[11px] text-slate-500">:{app.port}</span>
                       ) : null}
@@ -357,11 +390,28 @@ export function ApplicationsView({
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1.5">
+                      {app.is_draft && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busyId === app.id}
+                          onClick={() => onEditDraft(app)}
+                          title="Continue editing draft configuration"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        disabled={busyId === app.id}
+                        disabled={busyId === app.id || !deployReady}
                         onClick={() => runAction(app, "deploy")}
-                        title={isLocal ? "Deploy snapshot from local folder" : "Deploy latest commit"}
+                        title={
+                          !deployReady
+                            ? `Cannot deploy until valid: ${invalidSummary}`
+                            : isLocal
+                            ? "Deploy snapshot from local folder"
+                            : "Deploy latest commit"
+                        }
                       >
                         <Rocket className="h-3.5 w-3.5" /> Deploy
                       </Button>
@@ -378,8 +428,15 @@ export function ApplicationsView({
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={busyId === app.id}
+                          disabled={busyId === app.id || Boolean(app.is_draft) || !app.active_deployment_id}
                           onClick={() => runAction(app, "start")}
+                          title={
+                            app.is_draft
+                              ? "Draft applications must be deployed first"
+                              : !app.active_deployment_id
+                              ? "Deploy the application before starting"
+                              : "Start application"
+                          }
                         >
                           <Play className="h-3.5 w-3.5" />
                         </Button>
@@ -406,48 +463,185 @@ export function ApplicationsView({
   );
 }
 
+const APP_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function validateWizardForm(fields: {
+  sourceType: "git" | "local";
+  name: string;
+  localPath: string;
+  repoURL: string;
+  branch: string;
+  workingDir: string;
+  desiredPort: string;
+  healthPath: string;
+  autoDeploy: boolean;
+}): { draftBlockers: ValidationIssueDTO[]; deployIssues: ValidationIssueDTO[] } {
+  const draftBlockers: ValidationIssueDTO[] = [];
+  const deployIssues: ValidationIssueDTO[] = [];
+  const addBoth = (field: string, message: string) => {
+    draftBlockers.push({ field, message });
+    deployIssues.push({ field, message });
+  };
+
+  const normName = fields.name.trim().toLowerCase();
+  if (!APP_NAME_RE.test(normName)) {
+    addBoth(
+      "name",
+      "must be 1-63 lowercase alphanumeric characters or hyphens, starting and ending with alphanumeric"
+    );
+  }
+
+  const wd = fields.workingDir.trim();
+  if (wd && wd !== ".") {
+    const normalized = wd.replace(/\\/g, "/");
+    if (normalized.startsWith("/") || normalized.includes(":")) {
+      addBoth("working_dir", "must be a relative path inside the repository");
+    } else {
+      const parts = normalized.split("/");
+      if (parts.some((p) => p === "..")) {
+        addBoth("working_dir", "path traversal outside repository root is forbidden");
+      }
+    }
+  }
+
+  const rawPort = fields.desiredPort.trim();
+  const parsedPort = rawPort === "" ? 0 : Number(rawPort);
+  if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
+    addBoth("desired_port", "must be 0 (auto) or between 1 and 65535");
+  }
+
+  const effHealthPath = fields.healthPath.trim() || "/health";
+  if (!effHealthPath.startsWith("/")) {
+    deployIssues.push({ field: "health_check.path", message: "must start with '/'" });
+  }
+
+  if (fields.sourceType === "git") {
+    const repo = fields.repoURL.trim();
+    if (!repo) {
+      deployIssues.push({ field: "repo_url", message: "is required" });
+    } else {
+      try {
+        const u = new URL(repo);
+        if (u.username || u.password) {
+          addBoth(
+            "repo_url",
+            "must not contain embedded credentials; store tokens in Secret Manager"
+          );
+        } else if (u.protocol !== "https:" && u.protocol !== "http:") {
+          deployIssues.push({ field: "repo_url", message: "scheme must be https or http" });
+        } else if (!u.host) {
+          deployIssues.push({ field: "repo_url", message: "must include a host" });
+        }
+      } catch {
+        deployIssues.push({ field: "repo_url", message: "must be a valid http/https URL" });
+      }
+    }
+    const br = fields.branch.trim() || "main";
+    if (/[\s]/.test(br) || br.startsWith("-")) {
+      deployIssues.push({ field: "branch", message: "invalid git branch name" });
+    }
+  } else {
+    const lp = fields.localPath.trim();
+    if (!lp) {
+      deployIssues.push({ field: "local_path", message: "is required when source_type is local" });
+    } else if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(lp)) {
+      deployIssues.push({
+        field: "local_path",
+        message: "must be an absolute directory path on the host",
+      });
+    }
+    if (fields.autoDeploy) {
+      deployIssues.push({
+        field: "auto_deploy",
+        message: "webhooks and auto_deploy are not supported for local folder applications",
+      });
+    }
+  }
+
+  return { draftBlockers, deployIssues };
+}
+
 export function NewAppWizardView({
+  editingApp,
   onCreated,
   onCancel,
   notify,
 }: {
+  editingApp?: ApplicationDTO | null;
   onCreated: (app: ApplicationDTO) => void;
   onCancel: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
 }) {
+  const isEditing = Boolean(editingApp);
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
 
   // Form fields covering all wizard areas
-  const [sourceType, setSourceType] = useState<"git" | "local">("git");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [localPath, setLocalPath] = useState("");
-  const [repoURL, setRepoURL] = useState("");
+  const [sourceType, setSourceType] = useState<"git" | "local">(
+    editingApp?.source_type === "local" ? "local" : "git"
+  );
+  const [name, setName] = useState(editingApp?.name || "");
+  const [description, setDescription] = useState(editingApp?.description || "");
+  const [localPath, setLocalPath] = useState(editingApp?.local_path || "");
+  const [repoURL, setRepoURL] = useState(editingApp?.repo_url || "");
   const [gitToken, setGitToken] = useState("");
-  const [branch, setBranch] = useState("main");
-  const [workingDir, setWorkingDir] = useState(".");
+  const [branch, setBranch] = useState(editingApp?.branch || "main");
+  const [workingDir, setWorkingDir] = useState(editingApp?.working_dir || ".");
 
-  const [runtimeType, setRuntimeType] = useState("auto");
-  const [runtimeVersion, setRuntimeVersion] = useState("");
-  const [installCmd, setInstallCmd] = useState("");
-  const [buildCmd, setBuildCmd] = useState("");
-  const [startCmd, setStartCmd] = useState("");
+  const [runtimeType, setRuntimeType] = useState(editingApp?.runtime_type || "auto");
+  const [runtimeVersion, setRuntimeVersion] = useState(editingApp?.runtime_version || "");
+  const [installCmd, setInstallCmd] = useState(editingApp?.install_cmd || "");
+  const [buildCmd, setBuildCmd] = useState(editingApp?.build_cmd || "");
+  const [startCmd, setStartCmd] = useState(editingApp?.start_cmd || "");
 
+  const [existingEnvVars, setExistingEnvVars] = useState<EnvVarDTO[]>([]);
   const [envRows, setEnvRows] = useState<Array<{ key: string; value: string; is_secret: boolean }>>([]);
   const [newKey, setNewKey] = useState("");
   const [newVal, setNewVal] = useState("");
   const [newSecret, setNewSecret] = useState(false);
 
-  const [healthPath, setHealthPath] = useState("/health");
-  const [strategy, setStrategy] = useState("blue-green");
-  const [desiredPort, setDesiredPort] = useState("0");
-  const [restartPolicy, setRestartPolicy] = useState("on-failure");
-  const [autoDeploy, setAutoDeploy] = useState(false);
+  const [healthPath, setHealthPath] = useState(editingApp?.health_check?.path || "/health");
+  const [strategy, setStrategy] = useState(editingApp?.deploy_strategy || "blue-green");
+  const [desiredPort, setDesiredPort] = useState(String(editingApp?.desired_port ?? 0));
+  const [restartPolicy, setRestartPolicy] = useState(editingApp?.restart_policy || "on-failure");
+  const [autoDeploy, setAutoDeploy] = useState(Boolean(editingApp?.auto_deploy));
 
   const [domainHostname, setDomainHostname] = useState("");
   const [domainExposeMode, setDomainExposeMode] = useState("cloudflare_tunnel");
-  const [deployNow, setDeployNow] = useState(true);
+  const [deployNow, setDeployNow] = useState(!editingApp?.is_draft);
+
+  useEffect(() => {
+    setStep(1);
+    setSourceType(editingApp?.source_type === "local" ? "local" : "git");
+    setName(editingApp?.name || "");
+    setDescription(editingApp?.description || "");
+    setLocalPath(editingApp?.local_path || "");
+    setRepoURL(editingApp?.repo_url || "");
+    setGitToken("");
+    setBranch(editingApp?.branch || "main");
+    setWorkingDir(editingApp?.working_dir || ".");
+    setRuntimeType(editingApp?.runtime_type || "auto");
+    setRuntimeVersion(editingApp?.runtime_version || "");
+    setInstallCmd(editingApp?.install_cmd || "");
+    setBuildCmd(editingApp?.build_cmd || "");
+    setStartCmd(editingApp?.start_cmd || "");
+    setEnvRows([]);
+    setExistingEnvVars([]);
+    setHealthPath(editingApp?.health_check?.path || "/health");
+    setStrategy(editingApp?.deploy_strategy || "blue-green");
+    setDesiredPort(String(editingApp?.desired_port ?? 0));
+    setRestartPolicy(editingApp?.restart_policy || "on-failure");
+    setAutoDeploy(Boolean(editingApp?.auto_deploy));
+    setDomainHostname("");
+    setDeployNow(!editingApp?.is_draft);
+
+    if (editingApp) {
+      getBridge()
+        .ListEnv(editingApp.name)
+        .then((res) => setExistingEnvVars(res.items || []))
+        .catch(() => {});
+    }
+  }, [editingApp?.id]);
 
   const addEnvRow = () => {
     if (!newKey.trim()) return;
@@ -458,6 +652,19 @@ export function NewAppWizardView({
   };
 
   const isLocal = sourceType === "local";
+  const { draftBlockers, deployIssues } = validateWizardForm({
+    sourceType,
+    name,
+    localPath,
+    repoURL,
+    branch,
+    workingDir,
+    desiredPort,
+    healthPath,
+    autoDeploy,
+  });
+  const canSaveDraft = !submitting && draftBlockers.length === 0;
+  const canFinalize = !submitting && deployIssues.length === 0;
 
   const handleBrowseFolder = async () => {
     try {
@@ -470,52 +677,102 @@ export function NewAppWizardView({
     }
   };
 
-  const handleSubmit = async () => {
+  const persistApplication = async (saveAsDraft: boolean) => {
     setSubmitting(true);
     try {
       const api = getBridge();
-      const created = await api.CreateApp({
-        name: name.trim(),
-        description: description.trim(),
-        source_type: sourceType,
-        local_path: isLocal ? localPath.trim() : undefined,
-        repo_url: isLocal ? undefined : repoURL.trim(),
-        branch: isLocal ? undefined : branch.trim() || "main",
-        working_dir: workingDir.trim() || ".",
-        runtime_type: runtimeType,
-        runtime_version: runtimeVersion.trim(),
-        install_cmd: installCmd.trim(),
-        build_cmd: buildCmd.trim(),
-        start_cmd: startCmd.trim(),
-        deploy_strategy: strategy,
-        desired_port: parseInt(desiredPort, 10) || 0,
-        restart_policy: restartPolicy,
-        auto_deploy: isLocal ? false : autoDeploy,
-        health_check: { path: healthPath.trim() || "/health", interval_sec: 10, timeout_sec: 5, retries: 3 },
-      });
+      const parsedPort = parseInt(desiredPort, 10) || 0;
+      const healthCheck = {
+        path: healthPath.trim() || "/health",
+        interval_sec: editingApp?.health_check?.interval_sec || 10,
+        timeout_sec: editingApp?.health_check?.timeout_sec || 5,
+        retries: editingApp?.health_check?.retries || 3,
+      };
+
+      let saved: ApplicationDTO;
+      if (editingApp) {
+        saved = await api.UpdateApp(editingApp.id, {
+          description: description.trim(),
+          source_type: sourceType,
+          local_path: isLocal ? localPath.trim() : "",
+          repo_url: isLocal ? "" : repoURL.trim(),
+          branch: isLocal ? "" : branch.trim() || "main",
+          working_dir: workingDir.trim() || ".",
+          runtime_type: runtimeType,
+          runtime_version: runtimeVersion.trim(),
+          install_cmd: installCmd.trim(),
+          build_cmd: buildCmd.trim(),
+          start_cmd: startCmd.trim(),
+          deploy_strategy: strategy,
+          desired_port: parsedPort,
+          restart_policy: restartPolicy,
+          auto_deploy: isLocal ? false : autoDeploy,
+          health_check: healthCheck,
+          is_draft: saveAsDraft,
+        });
+      } else {
+        saved = await api.CreateApp({
+          name: name.trim(),
+          description: description.trim(),
+          source_type: sourceType,
+          local_path: isLocal ? localPath.trim() : undefined,
+          repo_url: isLocal ? undefined : repoURL.trim(),
+          branch: isLocal ? undefined : branch.trim() || "main",
+          working_dir: workingDir.trim() || ".",
+          runtime_type: runtimeType,
+          runtime_version: runtimeVersion.trim(),
+          install_cmd: installCmd.trim(),
+          build_cmd: buildCmd.trim(),
+          start_cmd: startCmd.trim(),
+          deploy_strategy: strategy,
+          desired_port: parsedPort,
+          restart_policy: restartPolicy,
+          auto_deploy: isLocal ? false : autoDeploy,
+          health_check: healthCheck,
+          is_draft: saveAsDraft,
+        });
+      }
 
       for (const row of envRows) {
-        await api.SetEnv(created.name, row);
+        await api.SetEnv(saved.name, row);
       }
 
       if (!isLocal && gitToken.trim()) {
-        await api.SetAppGitToken(created.name, gitToken.trim());
+        await api.SetAppGitToken(saved.name, gitToken.trim());
+      }
+
+      if (saveAsDraft) {
+        const domainNote = domainHostname.trim()
+          ? " (attach domain from App Details when ready)"
+          : "";
+        notify(
+          `Draft "${saved.name}" saved${
+            saved.deploy_ready ? " — all fields valid" : " — complete pending fields before deploying"
+          }${domainNote}.`
+        );
+        onCreated(saved);
+        return;
       }
 
       if (deployNow) {
-        await api.DeployApp(created.name);
+        await api.DeployApp(saved.name);
+        saved = await api.GetApp(saved.name).catch(() => saved);
       }
 
       if (domainHostname.trim()) {
         await api.AddDomain({
-          app: created.name,
+          app: saved.name,
           hostname: domainHostname.trim(),
           expose_mode: domainExposeMode,
         });
       }
 
-      notify(`Application "${created.name}" created${deployNow ? " and deployed" : ""}!`);
-      onCreated(created);
+      notify(
+        `Application "${saved.name}" ${isEditing ? "updated" : "created"}${
+          deployNow ? " and deployed" : ""
+        }!`
+      );
+      onCreated(saved);
     } catch (e) {
       notify(String(e), "err");
     } finally {
@@ -529,9 +786,14 @@ export function NewAppWizardView({
     <div className="max-w-3xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">New Application Wizard</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {isEditing ? `Edit Draft: ${editingApp?.name}` : "New Application Wizard"}
+            </h1>
+            {isEditing && <Badge tone="warn">draft</Badge>}
+          </div>
           <p className="text-sm text-slate-500">
-            Configure source (Git repository or local folder), runtime, secrets, health checks, and public domain.
+            Configure source (Git repository or local folder), runtime, secrets, health checks, and public domain — or save a draft at any step.
           </p>
         </div>
         <Button variant="ghost" onClick={onCancel}>
@@ -611,7 +873,12 @@ export function NewAppWizardView({
               <>
                 <div>
                   <Label>Application Name *</Label>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="local-ai-agent" />
+                  <Input
+                    value={name}
+                    disabled={isEditing}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="local-ai-agent"
+                  />
                 </div>
                 <div>
                   <Label>Local Folder Path *</Label>
@@ -632,7 +899,12 @@ export function NewAppWizardView({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <Label>Application Name *</Label>
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="python-ai-agent" />
+                    <Input
+                      value={name}
+                      disabled={isEditing}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="python-ai-agent"
+                    />
                   </div>
                   <div>
                     <Label>Git Branch</Label>
@@ -730,6 +1002,23 @@ export function NewAppWizardView({
               </div>
             </div>
 
+            {existingEnvVars.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-slate-500">Already saved on draft</div>
+                <div className="border rounded-lg divide-y">
+                  {existingEnvVars.map((r) => (
+                    <div key={r.key} className="px-3 py-2 flex items-center justify-between text-xs font-mono">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">{r.key}</span>
+                        <Badge tone={r.is_secret ? "warn" : "neutral"}>{r.is_secret ? "encrypted secret" : "env"}</Badge>
+                        <span className="text-slate-500">{r.is_secret ? "********" : r.value}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {envRows.length > 0 && (
               <div className="border rounded-lg divide-y">
                 {envRows.map((r, i) => (
@@ -790,6 +1079,25 @@ export function NewAppWizardView({
 
         {step === 5 && (
           <>
+            {deployIssues.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-amber-600 dark:text-amber-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Configuration incomplete — deployment is disabled until everything is valid
+                </div>
+                <ul className="list-disc pl-5 space-y-0.5 text-slate-700 dark:text-slate-300 font-mono">
+                  {deployIssues.map((iss, idx) => (
+                    <li key={`${iss.field}-${idx}`}>
+                      <strong>{iss.field}</strong>: {iss.message}
+                    </li>
+                  ))}
+                </ul>
+                <div className="text-slate-600 dark:text-slate-400 pt-1">
+                  You can click <strong>Save Draft</strong> to store your progress and finish configuring later.
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3">
               <div>
                 <Label>Custom Domain / Subdomain (optional)</Label>
@@ -807,8 +1115,17 @@ export function NewAppWizardView({
                   <option value="local_only">Local Caddy route only (HTTP)</option>
                 </Select>
               </div>
-              <label className="flex items-center gap-2 text-sm font-medium pt-2 cursor-pointer">
-                <input type="checkbox" checked={deployNow} onChange={(e) => setDeployNow(e.target.checked)} />
+              <label
+                className={`flex items-center gap-2 text-sm font-medium pt-2 ${
+                  deployIssues.length > 0 ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={deployIssues.length === 0 && deployNow}
+                  disabled={deployIssues.length > 0}
+                  onChange={(e) => setDeployNow(e.target.checked)}
+                />
                 Trigger real deployment immediately after creation
               </label>
             </div>
@@ -824,12 +1141,13 @@ export function NewAppWizardView({
                   </>
                 ) : (
                   <>
-                    <strong>Repo:</strong> {repoURL || "(missing)"} @ {branch}
+                    <strong>Repo:</strong> {repoURL || "(missing)"} @ {branch || "main"}
                   </>
                 )}
               </div>
               <div>
-                <strong>Health:</strong> {healthPath} · <strong>Env/Secrets:</strong> {envRows.length}
+                <strong>Health:</strong> {healthPath || "/health"} · <strong>Env/Secrets:</strong>{" "}
+                {existingEnvVars.length + envRows.length}
               </div>
               <div>
                 <strong>Domain:</strong> {domainHostname || "none"}
@@ -838,22 +1156,54 @@ export function NewAppWizardView({
           </>
         )}
 
-        <div className="flex justify-between pt-4 border-t">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t">
           <Button variant="secondary" disabled={step === 1} onClick={() => setStep((s) => s - 1)}>
             Back
           </Button>
-          {step < 5 ? (
-            <Button onClick={() => setStep((s) => s + 1)}>
-              Next <ArrowRight className="h-4 w-4" />
-            </Button>
-          ) : (
+          <div className="flex items-center gap-2">
             <Button
-              disabled={submitting || !name.trim() || (isLocal ? !localPath.trim() : !repoURL.trim())}
-              onClick={handleSubmit}
+              variant="secondary"
+              disabled={!canSaveDraft}
+              onClick={() => persistApplication(true)}
+              title={
+                draftBlockers.length > 0
+                  ? `Cannot save draft: ${draftBlockers.map((b) => `${b.field}: ${b.message}`).join("; ")}`
+                  : "Save current progress as a draft (cannot be deployed until valid)"
+              }
             >
-              <CheckCircle2 className="h-4 w-4" /> {submitting ? "Deploying..." : "Create Application"}
+              <Save className="h-4 w-4" /> {submitting ? "Saving..." : "Save Draft"}
             </Button>
-          )}
+            {step < 5 ? (
+              <Button onClick={() => setStep((s) => s + 1)}>
+                Next <ArrowRight className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button
+                disabled={!canFinalize}
+                onClick={() => persistApplication(false)}
+                title={
+                  deployIssues.length > 0
+                    ? `Complete all required fields first: ${deployIssues
+                        .map((i) => `${i.field}: ${i.message}`)
+                        .join("; ")}`
+                    : isEditing
+                    ? "Save and finalize application"
+                    : "Create application"
+                }
+              >
+                <CheckCircle2 className="h-4 w-4" />{" "}
+                {submitting
+                  ? deployNow
+                    ? "Deploying..."
+                    : "Saving..."
+                  : isEditing
+                  ? deployNow
+                    ? "Finalize & Deploy"
+                    : "Finalize Application"
+                  : "Create Application"}
+              </Button>
+            )}
+          </div>
         </div>
       </Card>
     </div>
