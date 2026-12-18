@@ -44,7 +44,10 @@ Antes de crear el tag, verifica que todo esté probado y commiteado en `main`:
    ```powershell
    Push-Location cmd\orbix-desktop\frontend; npm run build; Pop-Location
    ```
-3. **Actualizar documentación** (`docs/PROGRESS.md` y guías afectadas si hubo cambios operativos).
+3. **Actualizar `CHANGELOG.md` y documentación**:
+   - Agrega una sección detallada `## [vX.Y.Z] - YYYY-MM-DD` en `CHANGELOG.md` explicando claramente todos los cambios (Added / Changed / Fixed / Security / Docs).
+   - **Aprobación obligatoria**: revisa y aprueba explícitamente el texto final del changelog antes de crear o empujar el tag (requisito obligatorio también para cualquier agente IA que prepare el release).
+   - Actualiza `docs/PROGRESS.md` y guías afectadas si hubo cambios operativos.
 4. **Commitear y empujar `main` ANTES de etiquetar**:
    ```powershell
    git status
@@ -88,7 +91,7 @@ Al detectar el tag `v*`, el workflow `.github/workflows/release.yml` corre 3 job
      - `orbix-deploy-<VERSION>-windows-amd64.zip` (paquete consumido por el auto-updater)
 3. **`publish` (`ubuntu-latest`)**:
    - Descarga todos los artefactos y genera `SHA256SUMS.txt` (`sha256sum * > SHA256SUMS.txt`).
-   - Crea el GitHub Release en `Orbix-MX/Orbix-Ops` adjuntando los archivos y generando las notas de versión automáticamente.
+   - Extrae automáticamente las notas detalladas de la sección `## [vX.Y.Z]` desde `CHANGELOG.md` y crea el GitHub Release en `Orbix-MX/Orbix-Ops` con esa descripción y los archivos adjuntos.
 
 ---
 

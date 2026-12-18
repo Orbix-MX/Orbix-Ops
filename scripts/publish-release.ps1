@@ -44,6 +44,33 @@ function Resolve-GitHubRepo {
     return "Orbix-MX/Orbix-Ops"
 }
 
+function Get-ChangelogSection {
+    param(
+        [string]$Path,
+        [string]$Tag,
+        [string]$CleanVersion
+    )
+    if (-not (Test-Path $Path)) {
+        return ""
+    }
+    $lines = Get-Content -Path $Path -Encoding UTF8
+    $inSection = $false
+    $buf = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $lines) {
+        if ($line -match '^## \[') {
+            if ($inSection) { break }
+            if ($line.StartsWith("## [$Tag]") -or $line.StartsWith("## [$CleanVersion]")) {
+                $inSection = $true
+                continue
+            }
+        } elseif ($inSection) {
+            if ($line.Trim() -eq "---") { continue }
+            $buf.Add($line)
+        }
+    }
+    return ($buf -join "`n").Trim()
+}
+
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $RepoRoot
 
@@ -103,6 +130,13 @@ try {
         throw "Tag '$Tag' already exists on origin. Pick a higher version (never reuse published tags)."
     }
 
+    # Verify CHANGELOG.md contains detailed notes for this version
+    $changelogPath = Join-Path $RepoRoot "CHANGELOG.md"
+    $changelogNotes = Get-ChangelogSection -Path $changelogPath -Tag $Tag -CleanVersion $cleanVer
+    if ([string]::IsNullOrWhiteSpace($changelogNotes)) {
+        throw "CHANGELOG.md does not contain a non-empty section '## [$Tag]' (or '## [$cleanVer]'). Document the release changes in CHANGELOG.md and get approval before publishing."
+    }
+
     # Local verification suite
     if (-not $SkipTests) {
         Invoke-Step "Running Go tests (root module)" {
@@ -134,6 +168,10 @@ try {
     Write-Host "  Branch push:    origin $currentBranch"
     Write-Host "  Tag push:       origin $Tag"
     Write-Host "  GitHub Repo:    $ghRepo"
+    Write-Host "`nChangelog notes (from CHANGELOG.md):" -ForegroundColor Cyan
+    Write-Host "------------------------------------------" -ForegroundColor DarkGray
+    Write-Host $changelogNotes
+    Write-Host "------------------------------------------" -ForegroundColor DarkGray
 
     if ($DryRun) {
         Write-Host "`n[DRY RUN] Would execute:" -ForegroundColor Yellow

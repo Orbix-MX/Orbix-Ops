@@ -32,3 +32,9 @@ This file defines permanent architectural and engineering rules for any AI agent
 - Always propagate `context.Context` for cancellation and timeouts.
 - Write unit tests for domain rules/state machines and real integration tests (real SQLite temp DB, real HTTP test servers, real OS processes) for adapters and APIs.
 - Keep documentation in `docs/` and `docs/PROGRESS.md` synchronized as slices complete.
+
+## 5. Release & Changelog Policy
+- **Detailed Changelog Required**: Every release MUST have a clear, detailed section in `CHANGELOG.md` (`## [vX.Y.Z] - YYYY-MM-DD`) explaining all user-facing and technical changes clearly (grouped by Added / Changed / Fixed / Security / Docs as applicable, noting impact on `orbixd`, `orbix` CLI, `orbix-desktop`, and SQLite migrations).
+- **Mandatory User Approval Before Publishing**: Whenever an AI agent prepares or publishes a release, it MUST first present the exact target version tag and the complete changelog / release notes to the user and wait for explicit approval BEFORE committing release changes, creating or pushing git tags, or publishing/editing any GitHub Release.
+- Never publish a release using only raw commit titles when detailed changelog notes should be provided.
+
