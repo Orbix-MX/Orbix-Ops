@@ -390,17 +390,19 @@ export function ApplicationsView({
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1.5">
-                      {app.is_draft && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={busyId === app.id}
-                          onClick={() => onEditDraft(app)}
-                          title="Continue editing draft configuration"
-                        >
-                          <Pencil className="h-3.5 w-3.5" /> Edit
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busyId === app.id}
+                        onClick={() => onEditDraft(app)}
+                        title={
+                          app.is_draft
+                            ? "Continue editing draft configuration"
+                            : "Edit application configuration"
+                        }
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
                       <Button
                         size="sm"
                         disabled={busyId === app.id || !deployReady}
@@ -608,7 +610,8 @@ export function NewAppWizardView({
 
   const [domainHostname, setDomainHostname] = useState("");
   const [domainExposeMode, setDomainExposeMode] = useState("cloudflare_tunnel");
-  const [deployNow, setDeployNow] = useState(!editingApp?.is_draft);
+  const [deployNow, setDeployNow] = useState(!editingApp);
+  const isEditingLive = Boolean(editingApp) && !editingApp?.is_draft;
 
   useEffect(() => {
     setStep(1);
@@ -633,7 +636,7 @@ export function NewAppWizardView({
     setRestartPolicy(editingApp?.restart_policy || "on-failure");
     setAutoDeploy(Boolean(editingApp?.auto_deploy));
     setDomainHostname("");
-    setDeployNow(!editingApp?.is_draft);
+    setDeployNow(!editingApp);
 
     if (editingApp) {
       getBridge()
@@ -788,9 +791,13 @@ export function NewAppWizardView({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight">
-              {isEditing ? `Edit Draft: ${editingApp?.name}` : "New Application Wizard"}
+              {isEditingLive
+                ? `Edit Application: ${editingApp?.name}`
+                : isEditing
+                ? `Edit Draft: ${editingApp?.name}`
+                : "New Application Wizard"}
             </h1>
-            {isEditing && <Badge tone="warn">draft</Badge>}
+            {isEditing && !isEditingLive && <Badge tone="warn">draft</Badge>}
           </div>
           <p className="text-sm text-slate-500">
             Configure source (Git repository or local folder), runtime, secrets, health checks, and public domain — or save a draft at any step.
@@ -1126,7 +1133,9 @@ export function NewAppWizardView({
                   disabled={deployIssues.length > 0}
                   onChange={(e) => setDeployNow(e.target.checked)}
                 />
-                Trigger real deployment immediately after creation
+                {isEditingLive
+                  ? "Redeploy after saving (changes apply to the next deployment)"
+                  : "Trigger real deployment immediately after creation"}
               </label>
             </div>
 
@@ -1161,18 +1170,20 @@ export function NewAppWizardView({
             Back
           </Button>
           <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              disabled={!canSaveDraft}
-              onClick={() => persistApplication(true)}
-              title={
-                draftBlockers.length > 0
-                  ? `Cannot save draft: ${draftBlockers.map((b) => `${b.field}: ${b.message}`).join("; ")}`
-                  : "Save current progress as a draft (cannot be deployed until valid)"
-              }
-            >
-              <Save className="h-4 w-4" /> {submitting ? "Saving..." : "Save Draft"}
-            </Button>
+            {!isEditingLive && (
+              <Button
+                variant="secondary"
+                disabled={!canSaveDraft}
+                onClick={() => persistApplication(true)}
+                title={
+                  draftBlockers.length > 0
+                    ? `Cannot save draft: ${draftBlockers.map((b) => `${b.field}: ${b.message}`).join("; ")}`
+                    : "Save current progress as a draft (cannot be deployed until valid)"
+                }
+              >
+                <Save className="h-4 w-4" /> {submitting ? "Saving..." : "Save Draft"}
+              </Button>
+            )}
             {step < 5 ? (
               <Button onClick={() => setStep((s) => s + 1)}>
                 Next <ArrowRight className="h-4 w-4" />
@@ -1186,6 +1197,8 @@ export function NewAppWizardView({
                     ? `Complete all required fields first: ${deployIssues
                         .map((i) => `${i.field}: ${i.message}`)
                         .join("; ")}`
+                    : isEditingLive
+                    ? "Save configuration changes"
                     : isEditing
                     ? "Save and finalize application"
                     : "Create application"
@@ -1196,6 +1209,10 @@ export function NewAppWizardView({
                   ? deployNow
                     ? "Deploying..."
                     : "Saving..."
+                  : isEditingLive
+                  ? deployNow
+                    ? "Save & Redeploy"
+                    : "Save Changes"
                   : isEditing
                   ? deployNow
                     ? "Finalize & Deploy"

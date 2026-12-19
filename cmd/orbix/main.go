@@ -526,11 +526,14 @@ func newAppsUpdateCmd(opts *cliOptions) *cobra.Command {
 		autoDeploy     bool
 		draft          bool
 		publish        bool
+		restartPolicy  string
+		keepReleases   int
 	)
 
 	cmd := &cobra.Command{
-		Use:   "update <name-or-id>",
-		Short: "Update an application or complete a draft",
+		Use:     "update <name-or-id>",
+		Aliases: []string{"edit"},
+		Short:   "Edit an application's configuration or complete a draft",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if draft && publish {
@@ -593,6 +596,12 @@ func newAppsUpdateCmd(opts *cliOptions) *cobra.Command {
 			if f.Changed("auto-deploy") {
 				req.AutoDeploy = &autoDeploy
 			}
+			if f.Changed("restart-policy") {
+				req.RestartPolicy = &restartPolicy
+			}
+			if f.Changed("keep-releases") {
+				req.KeepReleases = &keepReleases
+			}
 			if draft {
 				v := true
 				req.IsDraft = &v
@@ -639,6 +648,8 @@ func newAppsUpdateCmd(opts *cliOptions) *cobra.Command {
 	f.IntVar(&port, "port", 0, "Fixed internal port (0 for auto-assign)")
 	f.StringVar(&healthPath, "health-path", "", "HTTP health check path")
 	f.BoolVar(&autoDeploy, "auto-deploy", false, "Enable automatic webhook deployment")
+	f.StringVar(&restartPolicy, "restart-policy", "", "Restart policy (never, on-failure, always)")
+	f.IntVar(&keepReleases, "keep-releases", 0, "Number of past releases to keep")
 	f.BoolVar(&draft, "draft", false, "Keep application saved as draft")
 	f.BoolVar(&publish, "publish", false, "Validate all fields and finalize draft")
 	return cmd

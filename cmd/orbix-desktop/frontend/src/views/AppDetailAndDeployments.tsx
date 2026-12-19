@@ -147,11 +147,9 @@ export function AppDetailView({
           </div>
         </div>
         <div className="flex gap-2">
-          {app.is_draft && (
-            <Button variant="secondary" disabled={busy} onClick={() => onEditDraft(app)}>
-              <Pencil className="h-4 w-4" /> Edit Draft
-            </Button>
-          )}
+          <Button variant="secondary" disabled={busy} onClick={() => onEditDraft(app)}>
+            <Pencil className="h-4 w-4" /> {app.is_draft ? "Edit Draft" : "Edit Configuration"}
+          </Button>
           <Button
             disabled={busy || !deployReady}
             title={
