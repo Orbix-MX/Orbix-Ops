@@ -5,9 +5,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+---
+
+## [v0.3.0-alpha.2] - 2026-12-19
+
+### Added
+- **Edición de configuración para aplicaciones publicadas en CLI (`orbix`)**:
+  - Se agregó el alias `orbix apps edit <app>` para `orbix apps update <app>`.
+  - Nuevos flags `--restart-policy` (`never`, `on-failure`, `always`) y `--keep-releases` en `orbix apps update` / `edit`, enviando únicamente los campos modificados.
+- **Edición de configuración para aplicaciones publicadas en Desktop (`orbix-desktop`)**:
+  - El botón **Edit** / **Edit Configuration** ahora aparece en la lista de **Applications** y en **App Details** para todas las aplicaciones (no solo borradores).
+  - El wizard reconoce cuando se edita una aplicación ya publicada (**Edit Application**), oculta **Save Draft** (evitando degradar apps activas a borrador), muestra **Save Changes** / **Save & Redeploy** y ofrece la casilla opcional **Redeploy after saving** (desmarcada por defecto, indicando que los cambios aplican en el siguiente despliegue).
+
 ### Changed
-- Política de releases actualizada para exigir un changelog detallado en `CHANGELOG.md` y aprobación explícita del usuario antes de publicar cualquier versión.
-- El workflow `.github/workflows/release.yml` y el script `scripts/publish-release.ps1` ahora extraen y validan automáticamente las notas de la versión desde `CHANGELOG.md`.
+- **Proceso de releases y changelog**:
+  - Política de releases actualizada para exigir un changelog detallado en `CHANGELOG.md` y aprobación explícita antes de publicar cualquier versión.
+  - `.github/workflows/release.yml` y `scripts/publish-release.ps1` ahora extraen y validan automáticamente las notas de la versión desde `CHANGELOG.md`.
+- **Impacto técnico (`orbixd` y SQLite)**:
+  - Sin cambios en el esquema de SQLite ni nuevas migraciones; `orbixd` ya soportaba `PATCH /api/v1/apps/{id}` sobre aplicaciones publicadas.
 
 ---
 
