@@ -54,14 +54,20 @@ func main() {
 	}
 
 	var (
-		dataDir     string
-		adminAddr   string
-		webhookAddr string
-		logLevel    string
+		dataDir         string
+		adminAddr       string
+		webhookAddr     string
+		webEnabled      bool
+		webAddr         string
+		webAllowedHosts string
+		logLevel        string
 	)
 	flag.StringVar(&dataDir, "data-dir", "", "Path to Orbix Deploy data directory")
 	flag.StringVar(&adminAddr, "admin-addr", "", "Loopback listen address for Admin API (e.g. 127.0.0.1:9090)")
 	flag.StringVar(&webhookAddr, "webhook-addr", "", "Loopback listen address for isolated Webhook Ingress (e.g. 127.0.0.1:9091)")
+	flag.BoolVar(&webEnabled, "web-enabled", false, "Enable the built-in Web UI listener (opt-in)")
+	flag.StringVar(&webAddr, "web-addr", "", "Listen address for the built-in Web UI (e.g. 127.0.0.1:9092)")
+	flag.StringVar(&webAllowedHosts, "web-allowed-hosts", "", "Comma-separated Host header allowlist for Web UI")
 	flag.StringVar(&logLevel, "log-level", "", "Log level (debug, info, warn, error)")
 	flag.Parse()
 
@@ -87,6 +93,15 @@ func main() {
 	}
 	if webhookAddr != "" {
 		cfg.WebhookAddr = webhookAddr
+	}
+	if webEnabled {
+		cfg.Web.Enabled = true
+	}
+	if webAddr != "" {
+		cfg.Web.Addr = webAddr
+	}
+	if webAllowedHosts != "" {
+		cfg.Web.AllowedHosts = config.ParseHostList(webAllowedHosts)
 	}
 	if logLevel != "" {
 		cfg.LogLevel = logLevel
@@ -250,6 +265,37 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	})
 	webhookAPI := api.NewWebhookServer(webhookSvc, logger)
 
+	var webSrv *http.Server
+	var webLn net.Listener
+	if cfg.Web.Enabled {
+		pwdHash, err := config.ResolveWebPasswordHash(cfg)
+		if err != nil {
+			return fmt.Errorf("web UI password configuration invalid: %w", err)
+		}
+		if pwdHash == "" {
+			return errors.New("web UI is enabled but no password is configured; run 'orbix web set-password' or set ORBIX_WEB_PASSWORD_HASH")
+		}
+		webAPI := api.NewWebServer(api.WebServerConfig{
+			Admin:        adminAPI,
+			Username:     cfg.Web.Username,
+			PasswordHash: pwdHash,
+			AllowedHosts: cfg.Web.AllowedHosts,
+			TrustProxy:   cfg.Web.TrustProxy,
+			SessionTTL:   time.Duration(cfg.Web.SessionTTLHours) * time.Hour,
+			Logger:       logger,
+		})
+		webSrv = &http.Server{
+			Addr:              cfg.Web.Addr,
+			Handler:           webAPI.Handler(),
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		webLn, err = net.Listen("tcp", cfg.Web.Addr)
+		if err != nil {
+			return fmt.Errorf("bind web UI listener (%s): %w", cfg.Web.Addr, err)
+		}
+	}
+
 	httpSrv := &http.Server{
 		Addr:              cfg.AdminAddr,
 		Handler:           adminAPI.Handler(),
@@ -265,24 +311,36 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 
 	ln, err := net.Listen("tcp", cfg.AdminAddr)
 	if err != nil {
+		if webLn != nil {
+			_ = webLn.Close()
+		}
 		return fmt.Errorf("bind admin API listener (%s): %w", cfg.AdminAddr, err)
 	}
 	whLn, err := net.Listen("tcp", cfg.WebhookAddr)
 	if err != nil {
 		_ = ln.Close()
+		if webLn != nil {
+			_ = webLn.Close()
+		}
 		return fmt.Errorf("bind webhook ingress listener (%s): %w", cfg.WebhookAddr, err)
+	}
+
+	webListenAddr := "disabled"
+	if webLn != nil {
+		webListenAddr = webLn.Addr().String()
 	}
 
 	logger.Info("orbixd started",
 		slog.String("version", core.Version),
 		slog.String("admin_addr", ln.Addr().String()),
 		slog.String("webhook_addr", whLn.Addr().String()),
+		slog.String("web_addr", webListenAddr),
 		slog.String("caddy_proxy_addr", cfg.CaddyProxyAddr),
 		slog.String("data_dir", cfg.DataDir),
 		slog.String("db_path", cfg.DBPath()),
 	)
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -293,6 +351,13 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 			errCh <- err
 		}
 	}()
+	if webSrv != nil && webLn != nil {
+		go func() {
+			if err := webSrv.Serve(webLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
 
 	select {
 	case <-ctx.Done():
@@ -302,6 +367,9 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		procMgr.ShutdownAll(shutdownCtx)
+		if webSrv != nil {
+			_ = webSrv.Shutdown(shutdownCtx)
+		}
 		_ = webhookSrv.Shutdown(shutdownCtx)
 		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("graceful shutdown failed: %w", err)

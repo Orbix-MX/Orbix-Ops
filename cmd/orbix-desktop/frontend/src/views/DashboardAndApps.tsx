@@ -32,6 +32,7 @@ import {
   formatValidationErrors,
   getBridge,
   isAppDeployReady,
+  isDesktopMode,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, ProgressBar, Select, statusTone } from "../components/ui";
 
@@ -895,10 +896,17 @@ export function NewAppWizardView({
                       onChange={(e) => setLocalPath(e.target.value)}
                       placeholder="C:\Projects\my-agent  or  /srv/apps/my-agent"
                     />
-                    <Button type="button" variant="secondary" onClick={handleBrowseFolder}>
-                      <FolderOpen className="h-4 w-4" /> Browse...
-                    </Button>
+                    {isDesktopMode() && (
+                      <Button type="button" variant="secondary" onClick={handleBrowseFolder}>
+                        <FolderOpen className="h-4 w-4" /> Browse...
+                      </Button>
+                    )}
                   </div>
+                  {!isDesktopMode() && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Enter the absolute directory path on the VPS host (e.g. <code className="font-mono">/srv/apps/my-agent</code>).
+                    </p>
+                  )}
                 </div>
               </>
             ) : (

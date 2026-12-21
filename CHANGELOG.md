@@ -7,6 +7,43 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ---
 
+## [v0.3.0] - 2026-12-21
+
+> Release estable que incluye el **Panel Web integrado en `orbixd` para VPS** y consolida los cambios de `v0.3.0-alpha.1` (borradores y validación previa a deploy) y `v0.3.0-alpha.2` (edición de aplicaciones publicadas y automatización de changelog).
+
+### Added
+- **Panel Web integrado en `orbixd` para despliegue en VPS**:
+  - Se embebe el frontend React de `orbix-desktop` dentro del binario `orbixd` (`internal/webui/` con `//go:embed all:dist`), habilitado de forma opt-in mediante un listener HTTP independiente (`web.enabled`, por defecto deshabilitado en `127.0.0.1:9092`).
+  - Reutiliza el mismo código de interfaz mediante un bridge dual en `cmd/orbix-desktop/frontend/src/lib/orbix.ts` (Wails en escritorio; `fetch` con cookies + `X-Orbix-CSRF` y `EventSource` SSE para **Live Logs** en navegador).
+  - Nueva pantalla de inicio de sesión (`LoginView`), indicador de sesión `Web · <usuario>`, botón **Sign out**, tarjeta **Web Console Session** en **Server Settings**, ocultado del selector nativo de carpetas en modo web y favicon SVG inline.
+- **CLI de administración Web (`orbix web`)**:
+  - Nuevos subcomandos `orbix web status`, `orbix web configure` (`--enable`, `--disable`, `--addr`, `--username`, `--allowed-hosts`, `--clear-allowed-hosts`, `--trust-proxy`, `--session-ttl-hours`), `orbix web set-password` (`--username`, `--password-stdin`, `--enable`, con entrada oculta en terminal en Windows y Linux), `orbix web enable` y `orbix web disable`.
+  - Nuevos flags en `orbixd serve`: `--web-enabled`, `--web-addr` y `--web-allowed-hosts`, además de variables de entorno `ORBIX_WEB_*`.
+- **Borradores de aplicaciones y edición de aplicaciones publicadas (consolidado desde `v0.3.0-alpha.1` y `v0.3.0-alpha.2`)**:
+  - Soporte para guardar/editar borradores (`is_draft`, `deploy_ready`, `validation_errors`, migración `0007_application_drafts.sql`) y editar aplicaciones ya publicadas en `orbix` (`orbix apps edit` / `update`) y `orbix-desktop`.
+
+### Security
+- **Autenticación y endurecimiento del panel Web (`internal/config/password.go`, `internal/api/web_auth.go`, `internal/api/web_server.go`)**:
+  - Credenciales dedicadas almacenadas como hash `PBKDF2-HMAC-SHA256` (600,000 iteraciones, salt aleatorio de 128 bits, comparación en tiempo constante, longitud mínima de 10 caracteres).
+  - Arranque *fail-closed*: `orbixd` rehúsa iniciar si `web.enabled=true` y no existe contraseña configurada.
+  - Sesiones en memoria con cookie `orbix_session` (`HttpOnly`, `SameSite=Strict`, `Secure` automático detrás de HTTPS/reverse proxy), validación obligatoria de token `X-Orbix-CSRF` y `Origin` en mutaciones, allowlist opcional de cabecera `Host` (`web.allowed_hosts`), rate limiting por IP (5 intentos fallidos cada 15 minutos con `429 Retry-After`) y cabeceras `CSP`, `HSTS`, `X-Frame-Options: DENY` y `X-Content-Type-Options: nosniff`.
+  - El Admin API en loopback (`127.0.0.1:9090`) y el Webhook Ingress (`127.0.0.1:9091`) permanecen estrictamente aislados (ADR-0003 intacto).
+
+### Changed
+- **Pipelines de compilación y release**:
+  - `npm run build` en `cmd/orbix-desktop/frontend` sincroniza automáticamente `dist/` hacia `internal/webui/dist/`.
+  - `.github/workflows/release.yml` (Linux AMD64/ARM64) e `installers/windows/build-release.ps1` compilan el frontend antes de compilar `orbixd` para que todos los binarios publicados incluyan el panel web embebido.
+- **Impacto técnico (`orbixd`, `orbix`, `orbix-desktop`, SQLite)**:
+  - `orbixd`: incorpora el listener web opt-in y el bundle SPA embebido.
+  - `orbix`: añade el grupo de comandos `orbix web`.
+  - `orbix-desktop`: sin cambios disruptivos en escritorio; comparte el frontend actualizado.
+  - SQLite: sin nuevas migraciones respecto a `v0.3.0-alpha.2` (si actualizas desde `v0.2.2`, se aplica automáticamente `0007_application_drafts.sql`).
+
+### Docs
+- Plan de arquitectura en `docs/plans/web-ui.md`, actualización del modelo de amenazas en `docs/architecture/SECURITY.md` y guía paso a paso de configuración web en VPS (Caddy, Nginx y Cloudflare Tunnel) en `docs/guides/UBUNTU.md`.
+
+---
+
 ## [v0.3.0-alpha.2] - 2026-12-19
 
 ### Added

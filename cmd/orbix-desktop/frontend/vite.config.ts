@@ -5,6 +5,12 @@ export default defineConfig({
   plugins: [react()],
   server: {
     strictPort: true,
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:9092",
+        changeOrigin: false,
+      },
+    },
   },
   build: {
     outDir: "dist",

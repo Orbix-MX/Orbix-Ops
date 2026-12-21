@@ -7,6 +7,7 @@ import {
   Globe,
   KeyRound,
   Layers,
+  LogOut,
   RefreshCw,
   Server,
   ShieldCheck,
@@ -25,9 +26,11 @@ import {
   SystemInfoResponse,
   TunnelStatusDTO,
   UpdateStatusDTO,
+  WebSessionInfo,
   formatBytes,
   formatUptime,
   getBridge,
+  isWebMode,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, ProgressBar, Select, statusTone } from "../components/ui";
 
@@ -491,6 +494,8 @@ export function SettingsView({
   godaddy,
   updateStatus,
   desktopBuild,
+  webSession,
+  onWebLogout,
   onReconnect,
   onRefresh,
   notify,
@@ -500,10 +505,13 @@ export function SettingsView({
   godaddy: GoDaddyStatusDTO | null;
   updateStatus: UpdateStatusDTO | null;
   desktopBuild: DesktopBuildInfo | null;
+  webSession?: WebSessionInfo | null;
+  onWebLogout?: () => void;
   onReconnect: (dataDir: string, adminAddr: string) => void;
   onRefresh: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
 }) {
+  const webMode = isWebMode();
   const [dataDir, setDataDir] = useState(conn?.data_dir || "");
   const [adminAddr, setAdminAddr] = useState(conn?.admin_addr || "127.0.0.1:9090");
 
@@ -544,34 +552,66 @@ export function SettingsView({
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Server Settings</h1>
         <p className="text-sm text-slate-500">
-          Configure local daemon connection, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing. Closing this desktop window never stops orbixd or deployed applications.
+          {webMode
+            ? "Manage your VPS Web Console session, self-updates, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing."
+            : "Configure local daemon connection, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing. Closing this desktop window never stops orbixd or deployed applications."}
         </p>
       </div>
 
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold flex items-center gap-2">
-            <Server className="h-4 w-4 text-indigo-500" /> orbixd Daemon Connection
-          </h2>
-          <Badge tone={conn?.connected ? "success" : "danger"}>
-            {conn?.connected ? "Connected" : "Disconnected"}
-          </Badge>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <Label>Data Directory</Label>
-            <Input value={dataDir} onChange={(e) => setDataDir(e.target.value)} placeholder="Auto platform default" />
+      {webMode ? (
+        <Card className="p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Server className="h-4 w-4 text-indigo-500" /> Web Console Session
+            </h2>
+            <Badge tone={conn?.connected ? "success" : "danger"}>
+              {conn?.connected ? "Connected" : "Disconnected"}
+            </Badge>
           </div>
-          <div>
-            <Label>Admin API Loopback Address</Label>
-            <Input value={adminAddr} onChange={(e) => setAdminAddr(e.target.value)} placeholder="127.0.0.1:9090" />
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-900/60 border p-3 text-xs font-mono space-y-1">
+            <div>Host: {conn?.admin_addr || window.location.host}</div>
+            <div>Signed in as: {webSession?.username || "admin"}</div>
+            {webSession?.expires_at && (
+              <div>Session expires: {new Date(webSession.expires_at).toLocaleString()}</div>
+            )}
           </div>
-        </div>
-        {conn?.error && <div className="text-xs text-rose-500 font-mono">{conn.error}</div>}
-        <Button variant="secondary" onClick={() => onReconnect(dataDir, adminAddr)}>
-          Reconnect to orbixd
-        </Button>
-      </Card>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onRefresh}>
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh Status
+            </Button>
+            {onWebLogout && (
+              <Button variant="danger" onClick={onWebLogout}>
+                <LogOut className="h-3.5 w-3.5" /> Sign Out
+              </Button>
+            )}
+          </div>
+        </Card>
+      ) : (
+        <Card className="p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Server className="h-4 w-4 text-indigo-500" /> orbixd Daemon Connection
+            </h2>
+            <Badge tone={conn?.connected ? "success" : "danger"}>
+              {conn?.connected ? "Connected" : "Disconnected"}
+            </Badge>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <Label>Data Directory</Label>
+              <Input value={dataDir} onChange={(e) => setDataDir(e.target.value)} placeholder="Auto platform default" />
+            </div>
+            <div>
+              <Label>Admin API Loopback Address</Label>
+              <Input value={adminAddr} onChange={(e) => setAdminAddr(e.target.value)} placeholder="127.0.0.1:9090" />
+            </div>
+          </div>
+          {conn?.error && <div className="text-xs text-rose-500 font-mono">{conn.error}</div>}
+          <Button variant="secondary" onClick={() => onReconnect(dataDir, adminAddr)}>
+            Reconnect to orbixd
+          </Button>
+        </Card>
+      )}
 
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -603,7 +643,8 @@ export function SettingsView({
 
         <div className="rounded-lg bg-slate-50 dark:bg-slate-900/60 border p-3 text-xs font-mono space-y-1">
           <div>
-            Daemon: v{updateStatus?.current_version || "?"} ({updateStatus?.os || "-"}/{updateStatus?.arch || "-"}) | Desktop: v{desktopBuild?.version || "?"}
+            Daemon: v{updateStatus?.current_version || "?"} ({updateStatus?.os || "-"}/{updateStatus?.arch || "-"}){" "}
+            | {webMode ? "Client: Web UI (embedded)" : `Desktop: v${desktopBuild?.version || "?"}`}
           </div>
           <div>
             Apply Mode: {updateStatus?.apply_mode || "-"} (self_apply={String(Boolean(updateStatus?.can_self_apply))})
@@ -713,7 +754,7 @@ export function SettingsView({
             </Button>
           )}
 
-          {(desktopRestartReady || updateStatus?.restart_required) && (
+          {!webMode && (desktopRestartReady || updateStatus?.restart_required) && (
             <Button
               variant="secondary"
               disabled={updBusy !== null}

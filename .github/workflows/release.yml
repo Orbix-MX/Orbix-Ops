@@ -16,6 +16,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build embedded Web UI bundle
+        working-directory: cmd/orbix-desktop/frontend
+        run: |
+          npm ci
+          npm run build
       - name: Build Linux AMD64 and ARM64 tarballs
         run: |
           VERSION="${GITHUB_REF_NAME#v}"

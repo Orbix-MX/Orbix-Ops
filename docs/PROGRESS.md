@@ -1,5 +1,13 @@
 # Verifiable Progress Log — Orbix Deploy
 
+## 2026-12-21 — Built-in Opt-In Web UI for VPS Deployment
+- **Embedded Web Console (`internal/webui/`, `internal/api/web_auth.go`, `internal/api/web_server.go`, `cmd/orbixd/main.go`)**:
+  - Reused the `orbix-desktop` React frontend via a dual-mode bridge (`cmd/orbix-desktop/frontend/src/lib/orbix.ts`) supporting both Wails v2 bindings and browser `fetch` + `EventSource` SSE against `orbixd`.
+  - Added an opt-in, disabled-by-default Web UI listener (`web.enabled`, `web.addr` defaulting to `127.0.0.1:9092`) embedded directly into `orbixd` (`//go:embed all:dist`) so VPS deployments need only one binary, while keeping the loopback Admin API (`127.0.0.1:9090`) strictly isolated.
+  - Implemented dedicated username/password authentication (`internal/config/password.go` using stdlib PBKDF2-HMAC-SHA256, 600,000 iterations, fail-closed startup), `HttpOnly; SameSite=Strict` (+ `Secure` under HTTPS/proxy) session cookies, `X-Orbix-CSRF` + `Origin` validation on mutating requests, optional `web.allowed_hosts` allowlist, per-IP login rate limiting (5 failures / 15 min), and security headers (CSP, HSTS, `X-Frame-Options: DENY`).
+  - Added CLI management commands (`orbix web status|configure|set-password|enable|disable`) and `LoginView` + web-aware UI adaptations in `App.tsx`, `DashboardAndApps.tsx`, and `InfraAndSettings.tsx`.
+  - Updated `npm run build` (`scripts/sync-webui.mjs`), `.github/workflows/release.yml`, `installers/windows/build-release.ps1`, `docs/guides/UBUNTU.md`, and `docs/architecture/SECURITY.md`.
+
 ## 2026-12-16 — Application Drafts & Pre-Deploy Validation Gate
 - **Draft Applications (`migrations/0007_application_drafts.sql`, `internal/core/application.go`, `internal/service/app_service.go`, `internal/service/deploy_service.go`)**:
   - Added persistent `is_draft` support across SQLite (`0007_application_drafts.sql`), `sqlc`, domain core (`ValidateDraft`, `ValidationIssues`), Admin API (`is_draft`, `deploy_ready`, `validation_errors`), OpenAPI contracts, CLI (`orbix apps create --draft`, `orbix apps update [--draft|--publish]`), and `orbix-desktop`.

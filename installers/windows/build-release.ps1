@@ -20,17 +20,17 @@ try {
 
     New-Item -ItemType Directory -Force -Path "bin", "dist" | Out-Null
 
+    Write-Host "==> Building orbix-desktop / embedded Web UI frontend..."
+    Push-Location cmd\orbix-desktop\frontend
+    npm ci
+    npm run build
+    Pop-Location
+
     Write-Host "==> Building orbixd.exe ($Version)..."
     go build -trimpath -ldflags $LDFlags -o bin\orbixd.exe .\cmd\orbixd
 
     Write-Host "==> Building orbix.exe ($Version)..."
     go build -trimpath -ldflags $LDFlags -o bin\orbix.exe .\cmd\orbix
-
-    Write-Host "==> Building orbix-desktop frontend..."
-    Push-Location cmd\orbix-desktop\frontend
-    npm ci
-    npm run build
-    Pop-Location
 
     Write-Host "==> Building orbix-desktop.exe via Wails v2..."
     Push-Location cmd\orbix-desktop

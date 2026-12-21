@@ -49,10 +49,11 @@ Cierra y vuelve a abrir tu sesión SSH/terminal y añade a `~/.bashrc`:
 export ORBIX_DATA_DIR=/var/lib/orbix
 ```
 
-### Opción B: Compilar desde código fuente
+### Opción B: Compilar desde código fuente (incluyendo Web UI embebida)
 ```bash
 git clone https://github.com/Orbix-MX/Orbix-Ops.git
 cd Orbix-Ops
+(cd cmd/orbix-desktop/frontend && npm ci && npm run build)
 go build -o bin/orbixd ./cmd/orbixd
 go build -o bin/orbix ./cmd/orbix
 sudo bash installers/linux/install.sh ./bin
@@ -60,7 +61,70 @@ sudo bash installers/linux/install.sh ./bin
 
 ---
 
-## 2. Crear y desplegar una aplicación
+## 2. Habilitar el Panel Web en un VPS (HTTPS con Caddy, Nginx o Cloudflare Tunnel)
+
+`orbixd` incluye el mismo panel React de `orbix-desktop` embebido en el binario, deshabilitado por defecto para mantener intacto el aislamiento del Admin API (`127.0.0.1:9090`).
+
+### Paso 1: Crear credenciales y habilitar el listener web
+```bash
+sudo -u orbix ORBIX_DATA_DIR=/var/lib/orbix orbix web set-password --username admin
+sudo -u orbix ORBIX_DATA_DIR=/var/lib/orbix orbix web configure \
+  --enable \
+  --addr 127.0.0.1:9092 \
+  --allowed-hosts panel.tudominio.com
+sudo systemctl restart orbixd
+```
+> **Seguridad:** la contraseña se guarda en `/var/lib/orbix/config.json` (`0600`) como hash `PBKDF2-HMAC-SHA256` (600,000 iteraciones). El inicio de sesión usa cookies `HttpOnly; Secure; SameSite=Strict`, token CSRF `X-Orbix-CSRF`, validación de `Origin`/`Host` y límite de 5 intentos fallidos cada 15 minutos por IP.
+
+Verifica el estado:
+```bash
+sudo -u orbix ORBIX_DATA_DIR=/var/lib/orbix orbix web status
+```
+
+### Paso 2: Exponer el panel con HTTPS
+
+#### Alternativa 1 (Recomendada): Reverse proxy con Caddy en el VPS
+Instala Caddy en el VPS (`/etc/caddy/Caddyfile`):
+```caddyfile
+panel.tudominio.com {
+    reverse_proxy 127.0.0.1:9092 {
+        flush_interval -1
+    }
+}
+```
+*(El parámetro `flush_interval -1` asegura streaming instantáneo en **Live Logs** vía SSE.)*
+
+#### Alternativa 2: Reverse proxy con Nginx + Certbot
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name panel.tudominio.com;
+
+    ssl_certificate     /etc/letsencrypt/live/panel.tudominio.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/panel.tudominio.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:9092;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+#### Alternativa 3: Cloudflare Tunnel (sin abrir puertos en el firewall del VPS)
+Apunta el hostname `panel.tudominio.com` en tu túnel hacia `http://127.0.0.1:9092`.
+
+> **Variables de entorno opcionales** (útil para automatización en `systemd` drop-in):
+> `ORBIX_WEB_ENABLED=true`, `ORBIX_WEB_ADDR=127.0.0.1:9092`, `ORBIX_WEB_USERNAME=admin`, `ORBIX_WEB_PASSWORD_HASH=...` (o `ORBIX_WEB_PASSWORD`), `ORBIX_WEB_ALLOWED_HOSTS=panel.tudominio.com`, `ORBIX_WEB_TRUST_PROXY=true`.
+
+---
+
+## 3. Crear y desplegar una aplicación
 
 ### Paso 1: Registrar la aplicación
 
@@ -143,7 +207,7 @@ orbix deployments rollback mi-app
 
 ---
 
-## 3. Usar la interfaz gráfica / Wizard (`orbix-desktop`)
+## 4. Usar la interfaz gráfica de escritorio (`orbix-desktop`)
 
 Los tarballs de Linux incluyen `orbixd` y `orbix`. Para usar el panel gráfico y el *New App Wizard* tienes dos alternativas:
 
@@ -178,7 +242,7 @@ Los tarballs de Linux incluyen `orbixd` y `orbix`. Para usar el panel gráfico y
 
 ---
 
-## 4. Actualizaciones y desinstalación en Ubuntu
+## 5. Actualizaciones y desinstalación en Ubuntu
 
 ### Auto-actualización (modo híbrido seguro)
 ```bash

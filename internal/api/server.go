@@ -75,68 +75,71 @@ func NewAdminServer(deps AdminServerDeps) *AdminServer {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(bearerAuthGuard(deps.AdminToken))
-
-		r.Get("/system/health", s.handleSystemHealth)
-		r.Get("/system/info", s.handleSystemInfo)
-		r.Post("/system/backup", s.handleSystemBackup)
-		r.Route("/system/update", func(r chi.Router) {
-			r.Get("/", s.handleUpdateStatus)
-			r.Post("/check", s.handleUpdateCheck)
-			r.Put("/config", s.handleUpdateConfig)
-			r.Post("/apply", s.handleUpdateApply)
-		})
-
-		r.Route("/apps", func(r chi.Router) {
-			r.Get("/", s.handleListApps)
-			r.Post("/", s.handleCreateApp)
-			r.Get("/{idOrName}", s.handleGetApp)
-			r.Patch("/{idOrName}", s.handleUpdateApp)
-			r.Delete("/{idOrName}", s.handleDeleteApp)
-
-			// Phase 2: Env/Secrets, Deploy, Process Lifecycle, Logs (JSON + SSE), Metrics
-			r.Get("/{idOrName}/env", s.handleListEnv)
-			r.Put("/{idOrName}/env", s.handleSetEnv)
-			r.Delete("/{idOrName}/env/{key}", s.handleDeleteEnv)
-			r.Get("/{idOrName}/git-token", s.handleGetAppGitToken)
-			r.Put("/{idOrName}/git-token", s.handleSetAppGitToken)
-			r.Delete("/{idOrName}/git-token", s.handleDeleteAppGitToken)
-
-			r.Post("/{idOrName}/deploy", s.handleDeployApp)
-			r.Post("/{idOrName}/rollback", s.handleRollbackApp)
-			r.Get("/{idOrName}/deployments", s.handleListDeployments)
-			r.Post("/{idOrName}/start", s.handleStartApp)
-			r.Post("/{idOrName}/stop", s.handleStopApp)
-			r.Post("/{idOrName}/restart", s.handleRestartApp)
-			r.Get("/{idOrName}/metrics", s.handleAppMetrics)
-			r.Get("/{idOrName}/logs", s.handleAppLogs)
-			r.Post("/{idOrName}/webhook", s.handleConfigureWebhook)
-			r.Get("/{idOrName}/webhook", s.handleWebhookStatus)
-		})
-
-		r.Get("/deployments/{deploymentID}", s.handleGetDeployment)
-		r.Post("/deployments/{deploymentID}/cancel", s.handleCancelDeployment)
-
-		// Phase 3: Domains, Cloudflare Tunnel & GoDaddy / Direct HTTPS
-		r.Route("/domains", func(r chi.Router) {
-			r.Get("/", s.handleListDomains)
-			r.Post("/", s.handleAddDomain)
-			r.Delete("/{hostname}", s.handleRemoveDomain)
-		})
-		r.Route("/tunnel", func(r chi.Router) {
-			r.Post("/setup", s.handleTunnelSetup)
-			r.Get("/status", s.handleTunnelStatus)
-		})
-		r.Route("/dns/godaddy", func(r chi.Router) {
-			r.Post("/setup", s.handleGoDaddySetup)
-			r.Get("/status", s.handleGoDaddyStatus)
-		})
-
-		// Phase 5: Runtimes inspection
-		r.Get("/runtimes", s.handleListRuntimes)
-		r.Get("/runtimes/{runtimeType}", s.handleInspectRuntime)
+		s.registerV1Routes(r)
 	})
 
 	return s
+}
+
+func (s *AdminServer) registerV1Routes(r chi.Router) {
+	r.Get("/system/health", s.handleSystemHealth)
+	r.Get("/system/info", s.handleSystemInfo)
+	r.Post("/system/backup", s.handleSystemBackup)
+	r.Route("/system/update", func(r chi.Router) {
+		r.Get("/", s.handleUpdateStatus)
+		r.Post("/check", s.handleUpdateCheck)
+		r.Put("/config", s.handleUpdateConfig)
+		r.Post("/apply", s.handleUpdateApply)
+	})
+
+	r.Route("/apps", func(r chi.Router) {
+		r.Get("/", s.handleListApps)
+		r.Post("/", s.handleCreateApp)
+		r.Get("/{idOrName}", s.handleGetApp)
+		r.Patch("/{idOrName}", s.handleUpdateApp)
+		r.Delete("/{idOrName}", s.handleDeleteApp)
+
+		// Phase 2: Env/Secrets, Deploy, Process Lifecycle, Logs (JSON + SSE), Metrics
+		r.Get("/{idOrName}/env", s.handleListEnv)
+		r.Put("/{idOrName}/env", s.handleSetEnv)
+		r.Delete("/{idOrName}/env/{key}", s.handleDeleteEnv)
+		r.Get("/{idOrName}/git-token", s.handleGetAppGitToken)
+		r.Put("/{idOrName}/git-token", s.handleSetAppGitToken)
+		r.Delete("/{idOrName}/git-token", s.handleDeleteAppGitToken)
+
+		r.Post("/{idOrName}/deploy", s.handleDeployApp)
+		r.Post("/{idOrName}/rollback", s.handleRollbackApp)
+		r.Get("/{idOrName}/deployments", s.handleListDeployments)
+		r.Post("/{idOrName}/start", s.handleStartApp)
+		r.Post("/{idOrName}/stop", s.handleStopApp)
+		r.Post("/{idOrName}/restart", s.handleRestartApp)
+		r.Get("/{idOrName}/metrics", s.handleAppMetrics)
+		r.Get("/{idOrName}/logs", s.handleAppLogs)
+		r.Post("/{idOrName}/webhook", s.handleConfigureWebhook)
+		r.Get("/{idOrName}/webhook", s.handleWebhookStatus)
+	})
+
+	r.Get("/deployments/{deploymentID}", s.handleGetDeployment)
+	r.Post("/deployments/{deploymentID}/cancel", s.handleCancelDeployment)
+
+	// Phase 3: Domains, Cloudflare Tunnel & GoDaddy / Direct HTTPS
+	r.Route("/domains", func(r chi.Router) {
+		r.Get("/", s.handleListDomains)
+		r.Post("/", s.handleAddDomain)
+		r.Delete("/{hostname}", s.handleRemoveDomain)
+	})
+	r.Route("/tunnel", func(r chi.Router) {
+		r.Post("/setup", s.handleTunnelSetup)
+		r.Get("/status", s.handleTunnelStatus)
+	})
+	r.Route("/dns/godaddy", func(r chi.Router) {
+		r.Post("/setup", s.handleGoDaddySetup)
+		r.Get("/status", s.handleGoDaddyStatus)
+	})
+
+	// Phase 5: Runtimes inspection
+	r.Get("/runtimes", s.handleListRuntimes)
+	r.Get("/runtimes/{runtimeType}", s.handleInspectRuntime)
 }
 
 func (s *AdminServer) Handler() http.Handler {

@@ -9,27 +9,49 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
 const (
-	DefaultAdminAddr      = "127.0.0.1:9090"
-	DefaultWebhookAddr    = "127.0.0.1:9091"
-	DefaultCaddyAdminAddr = "127.0.0.1:2019"
-	DefaultCaddyProxyAddr = "127.0.0.1:20180"
-	DefaultLogLevel       = "info"
-	EnvDataDir            = "ORBIX_DATA_DIR"
-	EnvAdminAddr          = "ORBIX_ADMIN_ADDR"
-	EnvAdminToken         = "ORBIX_ADMIN_TOKEN"
+	DefaultAdminAddr          = "127.0.0.1:9090"
+	DefaultWebhookAddr        = "127.0.0.1:9091"
+	DefaultWebAddr            = "127.0.0.1:9092"
+	DefaultWebUsername        = "admin"
+	DefaultWebSessionTTLHours = 12
+	DefaultCaddyAdminAddr     = "127.0.0.1:2019"
+	DefaultCaddyProxyAddr     = "127.0.0.1:20180"
+	DefaultLogLevel           = "info"
+	EnvDataDir                = "ORBIX_DATA_DIR"
+	EnvAdminAddr              = "ORBIX_ADMIN_ADDR"
+	EnvAdminToken             = "ORBIX_ADMIN_TOKEN"
+	EnvWebEnabled             = "ORBIX_WEB_ENABLED"
+	EnvWebAddr                = "ORBIX_WEB_ADDR"
+	EnvWebUsername            = "ORBIX_WEB_USERNAME"
+	EnvWebPasswordHash        = "ORBIX_WEB_PASSWORD_HASH"
+	EnvWebPassword            = "ORBIX_WEB_PASSWORD"
+	EnvWebAllowedHosts        = "ORBIX_WEB_ALLOWED_HOSTS"
+	EnvWebTrustProxy          = "ORBIX_WEB_TRUST_PROXY"
 )
 
+type WebConfig struct {
+	Enabled         bool     `json:"enabled"`
+	Addr            string   `json:"addr"`
+	Username        string   `json:"username,omitempty"`
+	PasswordHash    string   `json:"password_hash,omitempty"`
+	AllowedHosts    []string `json:"allowed_hosts,omitempty"`
+	TrustProxy      bool     `json:"trust_proxy"`
+	SessionTTLHours int      `json:"session_ttl_hours,omitempty"`
+}
+
 type Config struct {
-	DataDir        string `json:"data_dir"`
-	AdminAddr      string `json:"admin_addr"`
-	WebhookAddr    string `json:"webhook_addr"`
-	CaddyAdminAddr string `json:"caddy_admin_addr"`
-	CaddyProxyAddr string `json:"caddy_proxy_addr"`
-	LogLevel       string `json:"log_level"`
+	DataDir        string    `json:"data_dir"`
+	AdminAddr      string    `json:"admin_addr"`
+	WebhookAddr    string    `json:"webhook_addr"`
+	CaddyAdminAddr string    `json:"caddy_admin_addr"`
+	CaddyProxyAddr string    `json:"caddy_proxy_addr"`
+	LogLevel       string    `json:"log_level"`
+	Web            WebConfig `json:"web"`
 }
 
 // DefaultDataDir resolves the platform-appropriate persistent directory.
@@ -68,6 +90,13 @@ func Default(dataDir string) Config {
 		CaddyAdminAddr: DefaultCaddyAdminAddr,
 		CaddyProxyAddr: DefaultCaddyProxyAddr,
 		LogLevel:       DefaultLogLevel,
+		Web: WebConfig{
+			Enabled:         false,
+			Addr:            DefaultWebAddr,
+			Username:        DefaultWebUsername,
+			TrustProxy:      true,
+			SessionTTLHours: DefaultWebSessionTTLHours,
+		},
 	}
 }
 
@@ -192,10 +221,75 @@ func Load(dataDir string) (Config, error) {
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = DefaultLogLevel
 	}
+	if cfg.Web.Addr == "" {
+		cfg.Web.Addr = DefaultWebAddr
+	}
+	if strings.TrimSpace(cfg.Web.Username) == "" {
+		cfg.Web.Username = DefaultWebUsername
+	}
+	if cfg.Web.SessionTTLHours <= 0 {
+		cfg.Web.SessionTTLHours = DefaultWebSessionTTLHours
+	}
 	if envAddr := strings.TrimSpace(os.Getenv(EnvAdminAddr)); envAddr != "" {
 		cfg.AdminAddr = envAddr
 	}
+	if raw := strings.TrimSpace(os.Getenv(EnvWebEnabled)); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			cfg.Web.Enabled = b
+		}
+	}
+	if envWebAddr := strings.TrimSpace(os.Getenv(EnvWebAddr)); envWebAddr != "" {
+		cfg.Web.Addr = envWebAddr
+	}
+	if envUser := strings.TrimSpace(os.Getenv(EnvWebUsername)); envUser != "" {
+		cfg.Web.Username = envUser
+	}
+	if envHash := strings.TrimSpace(os.Getenv(EnvWebPasswordHash)); envHash != "" {
+		cfg.Web.PasswordHash = envHash
+	}
+	if envHosts := strings.TrimSpace(os.Getenv(EnvWebAllowedHosts)); envHosts != "" {
+		cfg.Web.AllowedHosts = ParseHostList(envHosts)
+	}
+	if raw := strings.TrimSpace(os.Getenv(EnvWebTrustProxy)); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			cfg.Web.TrustProxy = b
+		}
+	}
 	return cfg, nil
+}
+
+// ParseHostList splits a comma-separated host list into normalized lowercase entries.
+func ParseHostList(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, p := range parts {
+		h := strings.ToLower(strings.TrimSpace(p))
+		if h == "" {
+			continue
+		}
+		if _, ok := seen[h]; ok {
+			continue
+		}
+		seen[h] = struct{}{}
+		out = append(out, h)
+	}
+	return out
+}
+
+// ResolveWebPasswordHash returns the active PBKDF2 password hash for the Web UI.
+// Precedence: config/ORBIX_WEB_PASSWORD_HASH > ORBIX_WEB_PASSWORD (hashed in memory).
+func ResolveWebPasswordHash(cfg Config) (string, error) {
+	if h := strings.TrimSpace(cfg.Web.PasswordHash); h != "" {
+		if !IsValidPasswordHash(h) {
+			return "", errors.New("configured web password_hash has invalid format (expected pbkdf2-sha256)")
+		}
+		return h, nil
+	}
+	if plain := os.Getenv(EnvWebPassword); plain != "" {
+		return HashPassword(plain)
+	}
+	return "", nil
 }
 
 // LoadToken reads the Admin API token from ORBIX_ADMIN_TOKEN or admin.token file.

@@ -369,6 +369,14 @@ interface WailsDesktopApp {
   RestartDesktop(): Promise<void>;
 }
 
+export interface WebSessionInfo {
+  authenticated: boolean;
+  username?: string;
+  csrf_token?: string;
+  expires_at?: string;
+  web_mode: boolean;
+}
+
 declare global {
   interface Window {
     go?: {
@@ -382,19 +390,312 @@ declare global {
   }
 }
 
-export function getBridge(): WailsDesktopApp {
-  const api = window.go?.main?.DesktopApp;
-  if (!api) {
-    throw new Error("Orbix Desktop Wails runtime not detected. Launch via orbix-desktop.");
+export function isDesktopMode(): boolean {
+  return Boolean(window.go?.main?.DesktopApp);
+}
+
+export function isWebMode(): boolean {
+  return !isDesktopMode();
+}
+
+let webCsrfToken: string | null = null;
+let webLogSource: EventSource | null = null;
+const webLogListeners = new Set<(entry: LogEntryDTO) => void>();
+const unauthorizedListeners = new Set<() => void>();
+
+export function onWebUnauthorized(cb: () => void): () => void {
+  unauthorizedListeners.add(cb);
+  return () => {
+    unauthorizedListeners.delete(cb);
+  };
+}
+
+function notifyUnauthorized(): void {
+  webCsrfToken = null;
+  if (webLogSource) {
+    webLogSource.close();
+    webLogSource = null;
   }
-  return api;
+  unauthorizedListeners.forEach((cb) => cb());
+}
+
+async function parseErrorMessage(resp: Response): Promise<string> {
+  const text = await resp.text();
+  if (text) {
+    try {
+      const parsed = JSON.parse(text) as { message?: string; error_message?: string; field?: string };
+      if (parsed.message) {
+        return parsed.field ? `${parsed.field}: ${parsed.message}` : parsed.message;
+      }
+      if (parsed.error_message) {
+        return parsed.error_message;
+      }
+    } catch {
+      return text;
+    }
+  }
+  return `HTTP ${resp.status} ${resp.statusText}`;
+}
+
+async function webFetchJSON<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  opts?: { suppressUnauthorized?: boolean }
+): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && webCsrfToken) {
+    headers["X-Orbix-CSRF"] = webCsrfToken;
+  }
+
+  const resp = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  if (resp.status === 401 && !opts?.suppressUnauthorized) {
+    notifyUnauthorized();
+  }
+
+  if (!resp.ok) {
+    throw new Error(await parseErrorMessage(resp));
+  }
+
+  if (resp.status === 204) {
+    return undefined as T;
+  }
+  const text = await resp.text();
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+export async function getWebSession(): Promise<WebSessionInfo> {
+  const res = await webFetchJSON<WebSessionInfo>("GET", "/api/web/auth/session", undefined, {
+    suppressUnauthorized: true,
+  });
+  webCsrfToken = res.authenticated && res.csrf_token ? res.csrf_token : null;
+  return res;
+}
+
+export async function loginWeb(username: string, password: string): Promise<WebSessionInfo> {
+  const res = await webFetchJSON<WebSessionInfo>(
+    "POST",
+    "/api/web/auth/login",
+    { username, password },
+    { suppressUnauthorized: true }
+  );
+  webCsrfToken = res.authenticated && res.csrf_token ? res.csrf_token : null;
+  return res;
+}
+
+export async function logoutWeb(): Promise<void> {
+  try {
+    await webFetchJSON("POST", "/api/web/auth/logout", undefined, { suppressUnauthorized: true });
+  } finally {
+    webCsrfToken = null;
+    if (webLogSource) {
+      webLogSource.close();
+      webLogSource = null;
+    }
+  }
+}
+
+const enc = (v: string) => encodeURIComponent(v);
+
+const webBridge: WailsDesktopApp = {
+  async GetConnectionInfo(): Promise<ConnectionInfo> {
+    try {
+      await webFetchJSON<HealthResponse>("GET", "/api/v1/system/health");
+      return {
+        connected: true,
+        data_dir: "",
+        admin_addr: window.location.host,
+      };
+    } catch (err) {
+      return {
+        connected: false,
+        data_dir: "",
+        admin_addr: window.location.host,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+  async Reconnect(): Promise<ConnectionInfo> {
+    return this.GetConnectionInfo();
+  },
+  GetHealth(): Promise<HealthResponse> {
+    return webFetchJSON<HealthResponse>("GET", "/api/v1/system/health");
+  },
+  GetSystemInfo(): Promise<SystemInfoResponse> {
+    return webFetchJSON<SystemInfoResponse>("GET", "/api/v1/system/info");
+  },
+  ListRuntimes(): Promise<{ items: RuntimeInfoDTO[]; total: number }> {
+    return webFetchJSON("GET", "/api/v1/runtimes");
+  },
+  ListApps(): Promise<{ items: ApplicationDTO[]; total: number }> {
+    return webFetchJSON("GET", "/api/v1/apps");
+  },
+  GetApp(idOrName: string): Promise<ApplicationDTO> {
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}`);
+  },
+  async SelectDirectory(): Promise<string> {
+    throw new Error("Folder picker is only available in Orbix Desktop. Enter the server path manually.");
+  },
+  CreateApp(req: CreateApplicationRequest): Promise<ApplicationDTO> {
+    return webFetchJSON("POST", "/api/v1/apps", req);
+  },
+  UpdateApp(idOrName: string, req: UpdateApplicationRequest): Promise<ApplicationDTO> {
+    return webFetchJSON("PATCH", `/api/v1/apps/${enc(idOrName)}`, req);
+  },
+  DeleteApp(idOrName: string): Promise<void> {
+    return webFetchJSON("DELETE", `/api/v1/apps/${enc(idOrName)}`);
+  },
+  DeployApp(idOrName: string): Promise<DeploymentDTO> {
+    return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/deploy`);
+  },
+  ListDeployments(idOrName: string, limit: number): Promise<{ items: DeploymentDTO[]; total: number }> {
+    const q = limit > 0 ? `?limit=${limit}` : "";
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/deployments${q}`);
+  },
+  RollbackApp(idOrName: string, targetDeploymentID: string): Promise<DeploymentDTO> {
+    return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/rollback`, {
+      deployment_id: targetDeploymentID,
+    });
+  },
+  CancelDeployment(deploymentID: string): Promise<DeploymentDTO> {
+    return webFetchJSON("POST", `/api/v1/deployments/${enc(deploymentID)}/cancel`);
+  },
+  StartApp(idOrName: string): Promise<unknown> {
+    return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/start`);
+  },
+  StopApp(idOrName: string): Promise<void> {
+    return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/stop`);
+  },
+  RestartApp(idOrName: string): Promise<unknown> {
+    return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/restart`);
+  },
+  GetAppMetrics(idOrName: string): Promise<ProcessMetricsDTO> {
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/metrics`);
+  },
+  ListEnv(idOrName: string): Promise<{ items: EnvVarDTO[]; total: number }> {
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/env`);
+  },
+  SetEnv(idOrName: string, req: { key: string; value: string; is_secret: boolean }): Promise<EnvVarDTO> {
+    return webFetchJSON("PUT", `/api/v1/apps/${enc(idOrName)}/env`, req);
+  },
+  DeleteEnv(idOrName: string, key: string): Promise<void> {
+    return webFetchJSON("DELETE", `/api/v1/apps/${enc(idOrName)}/env/${enc(key)}`);
+  },
+  GetAppGitTokenStatus(idOrName: string): Promise<{ configured: boolean }> {
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/git-token`);
+  },
+  SetAppGitToken(idOrName: string, token: string): Promise<{ configured: boolean }> {
+    return webFetchJSON("PUT", `/api/v1/apps/${enc(idOrName)}/git-token`, { token });
+  },
+  DeleteAppGitToken(idOrName: string): Promise<void> {
+    return webFetchJSON("DELETE", `/api/v1/apps/${enc(idOrName)}/git-token`);
+  },
+  ListDomains(appFilter: string): Promise<{ items: DomainDTO[]; total: number }> {
+    const q = appFilter ? `?app=${enc(appFilter)}` : "";
+    return webFetchJSON("GET", `/api/v1/domains${q}`);
+  },
+  AddDomain(req: { app: string; hostname: string; expose_mode?: string; local_only?: boolean }): Promise<DomainDTO> {
+    return webFetchJSON("POST", "/api/v1/domains", req);
+  },
+  RemoveDomain(hostname: string): Promise<void> {
+    return webFetchJSON("DELETE", `/api/v1/domains/${enc(hostname)}`);
+  },
+  GetTunnelStatus(): Promise<TunnelStatusDTO> {
+    return webFetchJSON("GET", "/api/v1/tunnel/status");
+  },
+  SetupTunnel(req: { account_id: string; api_token: string; tunnel_name?: string; tunnel_id?: string }): Promise<TunnelStatusDTO> {
+    return webFetchJSON("POST", "/api/v1/tunnel/setup", req);
+  },
+  GetGoDaddyStatus(): Promise<GoDaddyStatusDTO> {
+    return webFetchJSON("GET", "/api/v1/dns/godaddy/status");
+  },
+  SetupGoDaddy(req: { api_key?: string; api_secret?: string; public_ip?: string }): Promise<GoDaddyStatusDTO> {
+    return webFetchJSON("POST", "/api/v1/dns/godaddy/setup", req);
+  },
+  GetWebhookStatus(idOrName: string): Promise<WebhookStatusResponse> {
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/webhook`);
+  },
+  ConfigureWebhook(idOrName: string, req: { secret?: string; auto_deploy: boolean; webhook_hostname?: string }): Promise<ConfigureWebhookResponse> {
+    return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/webhook`, req);
+  },
+  TailLogs(idOrName: string, tail: number): Promise<{ app_id: string; items: LogEntryDTO[] }> {
+    return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/logs?tail=${tail}`);
+  },
+  async StartLogStream(idOrName: string, tail: number): Promise<void> {
+    if (webLogSource) {
+      webLogSource.close();
+      webLogSource = null;
+    }
+    const url = `/api/v1/apps/${enc(idOrName)}/logs?tail=${tail}&follow=true`;
+    const es = new EventSource(url, { withCredentials: true });
+    es.onmessage = (ev) => {
+      try {
+        const entry = JSON.parse(ev.data) as LogEntryDTO;
+        webLogListeners.forEach((cb) => cb(entry));
+      } catch {
+        // ignore keepalive / non-JSON chunks
+      }
+    };
+    webLogSource = es;
+  },
+  async StopLogStream(): Promise<void> {
+    if (webLogSource) {
+      webLogSource.close();
+      webLogSource = null;
+    }
+  },
+  async GetDesktopBuildInfo(): Promise<DesktopBuildInfo> {
+    return {
+      version: "web",
+      commit: "",
+      build_date: "",
+      os: "web",
+      arch: "browser",
+    };
+  },
+  GetUpdateStatus(): Promise<UpdateStatusDTO> {
+    return webFetchJSON("GET", "/api/v1/system/update");
+  },
+  CheckForUpdates(): Promise<UpdateStatusDTO> {
+    return webFetchJSON("POST", "/api/v1/system/update/check");
+  },
+  UpdateSelfUpdateConfig(req: UpdateConfigRequest): Promise<UpdateStatusDTO> {
+    return webFetchJSON("PUT", "/api/v1/system/update/config", req);
+  },
+  ApplyUpdate(req: ApplyUpdateRequest): Promise<UpdateApplyResponse> {
+    return webFetchJSON("POST", "/api/v1/system/update/apply", req);
+  },
+  async RestartDesktop(): Promise<void> {
+    window.location.reload();
+  },
+};
+
+export function getBridge(): WailsDesktopApp {
+  return window.go?.main?.DesktopApp ?? webBridge;
 }
 
 export function subscribeLogs(cb: (entry: LogEntryDTO) => void): () => void {
-  if (!window.runtime?.EventsOn) {
-    return () => {};
+  if (window.runtime?.EventsOn) {
+    return window.runtime.EventsOn("orbix:log", cb);
   }
-  return window.runtime.EventsOn("orbix:log", cb);
+  webLogListeners.add(cb);
+  return () => {
+    webLogListeners.delete(cb);
+  };
 }
 
 export function formatBytes(bytes: number): string {

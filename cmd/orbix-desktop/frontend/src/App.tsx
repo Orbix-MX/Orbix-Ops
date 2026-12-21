@@ -7,6 +7,7 @@ import {
   KeyRound,
   Layers,
   LayoutDashboard,
+  LogOut,
   Moon,
   PlusCircle,
   Rocket,
@@ -24,12 +25,18 @@ import {
   SystemInfoResponse,
   TunnelStatusDTO,
   UpdateStatusDTO,
+  WebSessionInfo,
   getBridge,
+  getWebSession,
+  isWebMode,
+  logoutWeb,
+  onWebUnauthorized,
 } from "./lib/orbix";
 import { Badge, Button } from "./components/ui";
 import { ApplicationsView, DashboardView, NewAppWizardView } from "./views/DashboardAndApps";
 import { AppDetailView, DeploymentsView, LogsView } from "./views/AppDetailAndDeployments";
 import { DomainsView, EnvSecretsView, MonitoringView, RuntimesView, SettingsView } from "./views/InfraAndSettings";
+import { LoginView } from "./views/LoginView";
 
 type Screen =
   | "dashboard"
@@ -45,8 +52,12 @@ type Screen =
   | "settings";
 
 export default function App() {
+  const webMode = isWebMode();
   const [screen, setScreen] = useState<Screen>("dashboard");
   const [dark, setDark] = useState(() => localStorage.getItem("orbix-theme") !== "light");
+  const [webAuthChecked, setWebAuthChecked] = useState(!webMode);
+  const [webSession, setWebSession] = useState<WebSessionInfo | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [conn, setConn] = useState<ConnectionInfo | null>(null);
   const [sysInfo, setSysInfo] = useState<SystemInfoResponse | null>(null);
   const [apps, setApps] = useState<ApplicationDTO[]>([]);
@@ -107,8 +118,45 @@ export default function App() {
   };
 
   useEffect(() => {
-    refreshAll();
-  }, []);
+    if (!webMode) {
+      refreshAll();
+      return;
+    }
+
+    const unsub = onWebUnauthorized(() => {
+      setWebSession(null);
+      setSessionNotice("Your session expired. Sign in again to continue.");
+    });
+
+    getWebSession()
+      .then((sess) => {
+        if (sess.authenticated) {
+          setWebSession(sess);
+          setSessionNotice(null);
+          refreshAll();
+        } else {
+          setWebSession(null);
+        }
+      })
+      .catch((err) => {
+        setWebSession(null);
+        setSessionNotice(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setWebAuthChecked(true));
+
+    return unsub;
+  }, [webMode]);
+
+  const handleWebLogout = async () => {
+    await logoutWeb();
+    setWebSession(null);
+    setConn(null);
+    setSysInfo(null);
+    setApps([]);
+    setDomains([]);
+    setSelectedApp(null);
+    setSessionNotice("Signed out.");
+  };
 
   useEffect(() => {
     if (!conn?.connected || (screen !== "dashboard" && screen !== "apps")) return;
@@ -142,6 +190,30 @@ export default function App() {
     { id: "settings", label: "Server Settings", icon: Settings },
   ];
 
+  if (webMode) {
+    if (!webAuthChecked) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19] text-sm text-slate-500">
+          Checking session...
+        </div>
+      );
+    }
+    if (!webSession?.authenticated) {
+      return (
+        <LoginView
+          dark={dark}
+          onToggleDark={() => setDark((d) => !d)}
+          sessionNotice={sessionNotice}
+          onLoggedIn={(sess) => {
+            setWebSession(sess);
+            setSessionNotice(null);
+            refreshAll();
+          }}
+        />
+      );
+    }
+  }
+
   return (
     <div className="flex h-screen overflow-hidden">
       {/* Sidebar */}
@@ -166,7 +238,31 @@ export default function App() {
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = screen === item.id || (screen === "app-detail" && item.id === "apps");
-            return (
+            if (webMode) {
+    if (!webAuthChecked) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0b0f19] text-sm text-slate-500">
+          Checking session...
+        </div>
+      );
+    }
+    if (!webSession?.authenticated) {
+      return (
+        <LoginView
+          dark={dark}
+          onToggleDark={() => setDark((d) => !d)}
+          sessionNotice={sessionNotice}
+          onLoggedIn={(sess) => {
+            setWebSession(sess);
+            setSessionNotice(null);
+            refreshAll();
+          }}
+        />
+      );
+    }
+  }
+
+  return (
               <button
                 key={item.id}
                 onClick={() => {
@@ -211,6 +307,20 @@ export default function App() {
               </span>
               <span>View</span>
             </button>
+          )}
+          {webMode && webSession?.username && (
+            <div className="pt-1.5 mt-1 border-t flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500 truncate">
+                Web · <span className="font-mono text-slate-300 dark:text-slate-200">{webSession.username}</span>
+              </span>
+              <button
+                onClick={handleWebLogout}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-slate-500 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                title="Sign out"
+              >
+                <LogOut className="h-3 w-3" /> Sign out
+              </button>
+            </div>
           )}
         </div>
       </aside>
@@ -346,6 +456,8 @@ export default function App() {
             godaddy={godaddy}
             updateStatus={updateStatus}
             desktopBuild={desktopBuild}
+            webSession={webSession}
+            onWebLogout={handleWebLogout}
             onReconnect={async (d, a) => {
               try {
                 const c = await getBridge().Reconnect(d, a);

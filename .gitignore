@@ -21,10 +21,12 @@ admin.token
 .env
 .env.*
 
-# Desktop frontend
+# Desktop frontend & embedded web UI build output
 cmd/orbix-desktop/frontend/node_modules/
 cmd/orbix-desktop/frontend/dist/
 cmd/orbix-desktop/build/bin/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
 
 # IDE & OS
 .idea/
