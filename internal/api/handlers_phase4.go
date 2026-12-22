@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	rt "github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime"
 	"github.com/orbix-deploy/orbix-deploy/pkg/contracts"
 )
 
@@ -157,11 +159,7 @@ func (s *AdminServer) handleListRuntimes(w http.ResponseWriter, r *http.Request)
 	engines := s.runtimes.Engines()
 	items := make([]contracts.RuntimeInfoDTO, 0, len(engines))
 	for _, eng := range engines {
-		err := eng.ValidateHost(r.Context())
-		detail := "ready"
-		if err != nil {
-			detail = err.Error()
-		}
+		detail, err := runtimeDetail(r.Context(), eng)
 		items = append(items, contracts.RuntimeInfoDTO{
 			Type:      string(eng.Type()),
 			Available: err == nil,
@@ -182,11 +180,7 @@ func (s *AdminServer) handleInspectRuntime(w http.ResponseWriter, r *http.Reques
 	target := chi.URLParam(r, "runtimeType")
 	for _, eng := range s.runtimes.Engines() {
 		if string(eng.Type()) == target {
-			err := eng.ValidateHost(r.Context())
-			detail := "ready"
-			if err != nil {
-				detail = err.Error()
-			}
+			detail, err := runtimeDetail(r.Context(), eng)
 			writeJSON(w, http.StatusOK, contracts.RuntimeInfoDTO{
 				Type:      string(eng.Type()),
 				Available: err == nil,
@@ -196,4 +190,20 @@ func (s *AdminServer) handleInspectRuntime(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	writeError(w, http.StatusNotFound, "not_found", "runtime not found", "")
+}
+
+func runtimeDetail(ctx context.Context, eng rt.Engine) (string, error) {
+	detail := "ready"
+	var err error
+	if d, ok := eng.(interface {
+		Diagnostics(context.Context) (string, error)
+	}); ok {
+		detail, err = d.Diagnostics(ctx)
+	} else {
+		err = eng.ValidateHost(ctx)
+	}
+	if err != nil {
+		return err.Error(), err
+	}
+	return detail, nil
 }

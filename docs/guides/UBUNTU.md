@@ -1,5 +1,7 @@
 # Guía de Instalación y Uso en Ubuntu — Orbix Deploy
 
+Para desplegar aplicaciones Node.js, instala Node.js y npm en el host y comprueba que el servicio systemd los encuentre con `orbix runtimes inspect node`. La sesión interactiva puede usar un PATH distinto al del servicio. Consulta el [ejemplo de despliegue](../../README.md#nodejs-with-npm).
+
 Esta guía cubre la instalación de **Orbix Deploy** en Ubuntu (AMD64 y ARM64), cómo usar la interfaz gráfica (`orbix-desktop`) desde Ubuntu Desktop o de forma remota vía túnel SSH, y cómo crear, desplegar y operar aplicaciones mediante el CLI `orbix`.
 
 ---

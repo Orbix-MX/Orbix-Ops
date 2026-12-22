@@ -22,6 +22,7 @@ import (
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/proxy/caddy"
 	rt "github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/golang"
+	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/node"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/python"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/secrets"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/storage/sqlite"
@@ -187,6 +188,7 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	runtimeReg := rt.NewRegistry(
 		python.NewEngine(cfg.BinDir()),
 		golang.NewEngine(),
+		node.NewEngine(),
 	)
 
 	appSvc := service.NewApplicationService(store, store, logger)

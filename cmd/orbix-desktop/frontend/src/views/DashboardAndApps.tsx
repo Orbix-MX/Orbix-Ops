@@ -174,7 +174,7 @@ export function DashboardView({
             </div>
             {apps.length === 0 ? (
               <div className="py-8 text-center text-sm text-slate-500">
-                No applications registered yet. Launch the wizard to deploy your first Python or Go AI service.
+                No applications registered yet. Launch the wizard to deploy your first Python, Go or Node.js service.
               </div>
             ) : (
               <div className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -301,7 +301,7 @@ export function ApplicationsView({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Applications</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Manage native Python & Go services, AI agents, and persistent workers.
+            Manage native Python, Go and Node.js services, AI agents, and persistent workers.
           </p>
         </div>
         <Button onClick={onNewApp}>
@@ -965,9 +965,10 @@ export function NewAppWizardView({
               <div>
                 <Label>Runtime</Label>
                 <Select value={runtimeType} onChange={(e) => setRuntimeType(e.target.value)}>
-                  <option value="auto">Auto-detect (Python / Go)</option>
+                  <option value="auto">Auto-detect (Python / Go / Node.js)</option>
                   <option value="python">Python (uv)</option>
                   <option value="go">Go</option>
+                  <option value="node">Node.js (npm)</option>
                 </Select>
               </div>
               <div>
@@ -976,16 +977,23 @@ export function NewAppWizardView({
               </div>
             </div>
             <div>
+              {runtimeType === "node" && (
+                <p className="mb-3 text-sm">
+                  Install Node.js and npm on the daemon host. Orbix runs npm ci with a lockfile
+                  or npm install without one, then npm run build if defined. Provide a start script
+                  or a custom start command that listens on PORT and serves the health check path.
+                </p>
+              )}
               <Label>Custom Install Command (optional)</Label>
-              <Input value={installCmd} onChange={(e) => setInstallCmd(e.target.value)} placeholder="Auto: uv sync / go mod download" />
+              <Input value={installCmd} onChange={(e) => setInstallCmd(e.target.value)} placeholder="Auto: uv sync / go mod download / npm ci or install" />
             </div>
             <div>
               <Label>Custom Build Command (optional)</Label>
-              <Input value={buildCmd} onChange={(e) => setBuildCmd(e.target.value)} placeholder="Auto: go build (for Go)" />
+              <Input value={buildCmd} onChange={(e) => setBuildCmd(e.target.value)} placeholder="Auto: go build / npm run build" />
             </div>
             <div>
               <Label>Custom Start Command (optional, supports ${"{PORT}"})</Label>
-              <Input value={startCmd} onChange={(e) => setStartCmd(e.target.value)} placeholder="Auto: uvicorn main:app --host 127.0.0.1 --port ${PORT}" />
+              <Input value={startCmd} onChange={(e) => setStartCmd(e.target.value)} placeholder={runtimeType === "node" ? "Auto: npm start" : "Auto: uvicorn main:app --host 127.0.0.1 --port ${PORT}"} />
             </div>
           </>
         )}

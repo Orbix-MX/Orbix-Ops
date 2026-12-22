@@ -225,9 +225,10 @@ func (s *DeploymentService) Deploy(ctx context.Context, actor, appIDOrName strin
 		// Local folder deployment: copy an immutable snapshot directly into releaseDir,
 		// skipping Git/GitHub/Azure cloning and credentials altogether.
 		snap, err := source.CopyLocalDir(ctx, source.CopyRequest{
-			SourceDir: app.LocalPath,
-			DestDir:   releaseDir,
-			LogWriter: logWriter,
+			SkipNodeModules: s.isLocalNodeApp(app),
+			SourceDir:       app.LocalPath,
+			DestDir:         releaseDir,
+			LogWriter:       logWriter,
 		})
 		if err != nil {
 			_ = os.RemoveAll(releaseDir)
@@ -654,6 +655,23 @@ func (s *DeploymentService) pruneOldReleases(ctx context.Context, app core.Appli
 			_ = os.RemoveAll(d.ReleaseDir)
 		}
 	}
+}
+
+// Avoid copying host-specific dependencies. The copied manifest is still authoritative.
+func (s *DeploymentService) isLocalNodeApp(app core.Application) bool {
+	if app.RuntimeType != core.RuntimeAuto {
+		return app.RuntimeType == core.RuntimeNode
+	}
+	dir, err := safeResolveWorkDir(app.LocalPath, app.WorkingDir)
+	if err != nil {
+		return false
+	}
+	candidate, err := applyReleaseManifest(dir, app, make(map[string]string), false)
+	if err != nil {
+		return false
+	}
+	engine, err := s.runtimes.Resolve(candidate.RuntimeType, dir)
+	return err == nil && engine.Type() == core.RuntimeNode
 }
 
 func safeResolveWorkDir(releaseDir, workingDir string) (string, error) {
