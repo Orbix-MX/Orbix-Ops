@@ -7,6 +7,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ---
 
+## [v0.3.1-beta.1] - 2026-12-21
+
+### Added
+- `orbixd` detecta Node.js por `package.json` después de Python y Go. Admite proyectos Git y locales, muestra las versiones de Node.js y npm y supervisa el proceso con el puerto asignado en `PORT`.
+- La CLI `orbix` admite `--runtime node` y `orbix runtimes inspect node`. El asistente de `orbix-desktop` y del panel web ofrece **Node.js (npm)**.
+
+### Changed
+- Los despliegues Node usan `npm ci` con archivo de bloqueo o `npm install` sin él, incluyen dependencias de desarrollo y ejecutan `npm run build` si existe el script. Se requiere `scripts.start` o un comando de arranque personalizado. Las copias locales de proyectos Node excluyen `node_modules`.
+- La migración SQLite `0008_node_runtime.sql` admite `node` y conserva aplicaciones, borradores e historial. La reversión queda bloqueada mientras haya aplicaciones configuradas con ese tipo.
+
+### Security
+- Node.js y npm deben estar en el PATH de la cuenta de `orbixd`. Los scripts se ejecutan con sus permisos. Usa únicamente proyectos de confianza.
+
+### Docs
+- Se incluye `examples/node-agent` y se actualizan el README y la guía de Ubuntu. Los sitios estáticos requieren un servidor.
+
+---
+
 ## [v0.3.0] - 2026-12-21
 
 > Release estable que incluye el **Panel Web integrado en `orbixd` para VPS** y consolida los cambios de `v0.3.0-alpha.1` (borradores y validación previa a deploy) y `v0.3.0-alpha.2` (edición de aplicaciones publicadas y automatización de changelog).
