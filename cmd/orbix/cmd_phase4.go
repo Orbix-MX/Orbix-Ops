@@ -258,7 +258,7 @@ func newRuntimesCmd(opts *cliOptions) *cobra.Command {
 
 	inspectCmd := &cobra.Command{
 		Use:   "inspect <runtime>",
-		Short: "Inspect a specific runtime (python, go)",
+		Short: "Inspect a specific runtime (python, go, node)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cli, _, err := opts.newClient()

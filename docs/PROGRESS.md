@@ -1,5 +1,9 @@
 # Verifiable Progress Log — Orbix Deploy
 
+## 2026-12-21 — Node.js and npm
+- Added Node.js detection, npm installation and build, supervised launch, runtime diagnostics, wizard and CLI support. Migration 0008 replaces the runtime column without dropping the parent table.
+- Windows integration test `TestNodeDeployE2E` exercises explicit local and automatic Git deployments, HTTP checks, rollback and a failed build. Linux execution remains unverified.
+
 ## 2026-12-21 — Built-in Opt-In Web UI for VPS Deployment
 - **Embedded Web Console (`internal/webui/`, `internal/api/web_auth.go`, `internal/api/web_server.go`, `cmd/orbixd/main.go`)**:
   - Reused the `orbix-desktop` React frontend via a dual-mode bridge (`cmd/orbix-desktop/frontend/src/lib/orbix.ts`) supporting both Wails v2 bindings and browser `fetch` + `EventSource` SSE against `orbixd`.

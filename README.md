@@ -6,13 +6,13 @@
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-4F46E5)](#supported-platforms)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
 
-**Orbix Deploy** lets you deploy, supervise, monitor, and publicly publish native **Python (`uv`)** and **Go** applications, AI agents, MCP servers, persistent workers, and direct-GPU workloads on **Windows 10/11**, **Windows Server 2022**, and **Ubuntu/Debian Linux** — with zero Docker overhead.
+**Orbix Deploy** lets you deploy, supervise, monitor, and publicly publish native **Python (`uv`), Go and Node.js (npm)** applications, AI agents, MCP servers, persistent workers, and direct-GPU workloads on **Windows 10/11**, **Windows Server 2022**, and **Ubuntu/Debian Linux** — with zero Docker overhead.
 
 ---
 
 ## Key Features
 
-- **Native Execution (No Docker Required):** Runs Python (`uv` isolated per-release virtualenvs) and compiled Go binaries directly on the host with full hardware & NVIDIA GPU access.
+- **Native Execution (No Docker Required):** Runs Python (`uv` isolated per-release virtualenvs), Node.js services and compiled Go binaries directly on the host with full hardware & NVIDIA GPU access.
 - **Immutable Releases & Safe Deployments:** Versioned release directories, automatic port allocation, HTTP health checks, **`blue-green`** (zero-downtime APIs) and **`recreate`** (exclusive GPU/port workloads) strategies, plus one-click **Rollback** and automatic **Boot Recovery**.
 - **GitHub, Azure DevOps Repos & GitLab:** Public and private HTTPS repositories via ephemeral `GIT_ASKPASS` (PATs are encrypted at rest and never stored in Git URLs, `.git/config`, or logs).
 - **CI/CD Webhooks:** Isolated public webhook listener (`127.0.0.1:9091`) supporting **GitHub** (HMAC-SHA256 + anti-replay) and **Azure DevOps Service Hooks** (`git.pushed` with Basic Auth / token verification) backed by a durable SQLite job queue.
@@ -120,7 +120,7 @@ go build -o bin/orbix ./cmd/orbix
 ./bin/orbixd serve
 ```
 
-### 2. Deploy a Python or Go application
+### 2. Deploy a Python, Go or Node.js application
 ```bash
 # Register app (GitHub, Azure DevOps Repos, or GitLab)
 orbix apps create \
@@ -145,6 +145,20 @@ orbix deploy ai-agent
 orbix logs ai-agent --follow
 orbix metrics ai-agent
 ```
+
+#### Node.js with npm
+
+Install Node.js and npm on the host and make both available on the service account's PATH. Orbix uses the installed versions. Only deploy trusted projects because npm lifecycle scripts run with that account's permissions.
+
+Select **Node.js (npm)** for a Git repository or local folder. Auto checks for `package.json` in the working directory after Python and Go. To try the [sample](examples/node-agent) from the repository root on the daemon host, run
+
+```bash
+orbix runtimes inspect node
+orbix apps create --name node-agent --local-path ./examples/node-agent --runtime node
+orbix deploy node-agent
+```
+
+Orbix runs `npm ci` with a package-lock.json or npm-shrinkwrap.json and `npm install` otherwise, including development dependencies for compilation. An invalid lockfile fails the deployment. Define `scripts.build` for an optional `npm run build` and `scripts.start` for `npm start`. The server must listen on `process.env.PORT` and answer the configured health check (default `/health`). Static builds require a server. App commands override `orbix.yaml` settings (`build.install_command`, `build.build_command`, `run.command`).
 
 ### 3. Publish via Public HTTPS Domain
 
@@ -229,7 +243,7 @@ deployment:
 ## Upcoming Features (Roadmap)
 
 - **Docker / Container Runtime Engine (Next Feature):** Optional container-based deployments (`Dockerfile` auto-detection and image execution) alongside native Python/Go runtimes — keeping Docker completely optional for native workloads.
-- **Additional Native Runtimes:** Node.js, .NET, and standalone binary/worker runtimes.
+- **Additional Native Runtimes:** .NET and standalone binary/worker runtimes.
 - **Zero-Touch `uv` Provisioning:** Automatic SHA-256-verified `uv` installation alongside Caddy and `cloudflared`.
 - **Multi-Server Remote Management:** Manage multiple `orbixd` nodes from a single CLI / Desktop console.
 

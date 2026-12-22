@@ -21,6 +21,7 @@ type RuntimeType string
 const (
 	RuntimeAuto   RuntimeType = "auto"
 	RuntimePython RuntimeType = "python"
+	RuntimeNode   RuntimeType = "node"
 	RuntimeGo     RuntimeType = "go"
 )
 
@@ -193,9 +194,9 @@ func (a Application) ValidationIssues() []ValidationIssue {
 	}
 
 	switch a.RuntimeType {
-	case RuntimeAuto, RuntimePython, RuntimeGo:
+	case RuntimeAuto, RuntimePython, RuntimeGo, RuntimeNode:
 	default:
-		add("runtime_type", "must be one of: auto, python, go")
+		add("runtime_type", "must be one of: auto, python, go, node")
 	}
 
 	addErr(validateWorkingDir(a.WorkingDir))
@@ -273,9 +274,9 @@ func (a Application) ValidateDraft() error {
 	}
 
 	switch a.RuntimeType {
-	case RuntimeAuto, RuntimePython, RuntimeGo:
+	case RuntimeAuto, RuntimePython, RuntimeGo, RuntimeNode:
 	default:
-		return NewValidationError("runtime_type", "must be one of: auto, python, go")
+		return NewValidationError("runtime_type", "must be one of: auto, python, go, node")
 	}
 
 	if err := validateWorkingDir(a.WorkingDir); err != nil {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/process"
 	rt "github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/golang"
+	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/node"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/python"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/secrets"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/storage/sqlite"
@@ -31,6 +33,21 @@ import (
 )
 
 func TestLocalFolderDeployOmitsGitHubAzureAndSupportsRollbackE2E(t *testing.T) {
+	testLocalDeploy(t, "go-agent", "auto", []string{"go.mod", "main.go", "orbix.yaml"})
+}
+
+func TestNodeDeployE2E(t *testing.T) {
+	for _, tool := range []string{"node", "npm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not installed", tool)
+		}
+	}
+	t.Setenv("npm_config_offline", "true")
+	testLocalDeploy(t, "node-agent", "node", []string{"package.json", "package-lock.json", "build.js", "server.js"})
+}
+
+func testLocalDeploy(t *testing.T, example, runtimeType string, files []string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -51,7 +68,7 @@ func TestLocalFolderDeployOmitsGitHubAzureAndSupportsRollbackE2E(t *testing.T) {
 	procMgr := process.NewManager(logMgr, logger)
 	defer procMgr.ShutdownAll(context.Background())
 
-	runtimeReg := rt.NewRegistry(python.NewEngine(""), golang.NewEngine())
+	runtimeReg := rt.NewRegistry(python.NewEngine(""), golang.NewEngine(), node.NewEngine())
 	appSvc := service.NewApplicationService(store, store, logger)
 	sysSvc := service.NewSystemService(store, tmpDir, "127.0.0.1:9090")
 	envSvc := service.NewEnvService(appSvc, store, secretMgr, store, logger)
@@ -101,13 +118,13 @@ func TestLocalFolderDeployOmitsGitHubAzureAndSupportsRollbackE2E(t *testing.T) {
 
 	cli := client.New(adminSrv.URL, adminToken, client.WithClientName("local-e2e"))
 
-	// 1. Prepare a plain local directory (NO git repository, NO remote) using examples/go-agent.
-	localAppDir := filepath.Join(t.TempDir(), "my-local-go-agent")
+	// 1. Prepare a plain local directory (NO git repository, NO remote) using the selected example.
+	localAppDir := filepath.Join(t.TempDir(), "my local "+example)
 	if err := os.MkdirAll(localAppDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	examplesDir := filepath.Join("..", "..", "examples", "go-agent")
-	for _, fname := range []string{"go.mod", "main.go", "orbix.yaml"} {
+	examplesDir := filepath.Join("..", "..", "examples", example)
+	for _, fname := range files {
 		raw, err := os.ReadFile(filepath.Join(examplesDir, fname))
 		if err != nil {
 			t.Fatalf("read example %s: %v", fname, err)
@@ -136,9 +153,9 @@ func TestLocalFolderDeployOmitsGitHubAzureAndSupportsRollbackE2E(t *testing.T) {
 
 	// 3. Create local application (inferring source_type="local" from local_path).
 	app, err := cli.CreateApp(ctx, contracts.CreateApplicationRequest{
-		Name:        "local-go-agent",
+		Name:        "local-" + example,
 		LocalPath:   localAppDir,
-		RuntimeType: "auto",
+		RuntimeType: runtimeType,
 	})
 	if err != nil {
 		t.Fatalf("create local app: %v", err)
@@ -196,8 +213,8 @@ func TestLocalFolderDeployOmitsGitHubAzureAndSupportsRollbackE2E(t *testing.T) {
 		defer resp.Body.Close()
 		var v map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&v)
-		if v["service"] != "orbix-go-agent" || v["version"] != want {
-			t.Fatalf("expected orbix-go-agent %s, got %+v", want, v)
+		if v["service"] != "orbix-"+example || v["version"] != want {
+			t.Fatalf("expected orbix-%s %s, got %+v", example, want, v)
 		}
 	}
 	checkVersion(dep1.AssignedPort, "1.0.0")
@@ -221,6 +238,37 @@ func TestLocalFolderDeployOmitsGitHubAzureAndSupportsRollbackE2E(t *testing.T) {
 	rb, err := cli.Rollback(ctx, app.Name, "")
 	if err != nil || rb.Status != "succeeded" || rb.TriggerType != "rollback" {
 		t.Fatalf("local rollback failed: %v rb=%+v", err, rb)
+	}
+	checkVersion(rb.AssignedPort, "1.0.0")
+	if runtimeType != "node" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(localAppDir, "version.json")); !os.IsNotExist(err) {
+		t.Fatal("build touched source")
+	}
+	root := t.TempDir()
+	runGitCmd(t, localAppDir, "init", "-b", "main")
+	runGitCmd(t, localAppDir, "add", ".")
+	runGitCmd(t, localAppDir, "-c", "user.name=Orbix", "-c", "user.email=test@orbix.local", "commit", "-m", "fixture")
+	bare := filepath.Join(root, "node.git")
+	runGitCmd(t, root, "clone", "--bare", localAppDir, bare)
+	runGitCmd(t, bare, "update-server-info")
+	gitSrv := httptest.NewServer(http.FileServer(http.Dir(root)))
+	defer gitSrv.Close()
+	gitApp, err := cli.CreateApp(ctx, contracts.CreateApplicationRequest{Name: "node-git", RepoURL: gitSrv.URL + "/node.git", Branch: "main", RuntimeType: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := cli.Deploy(ctx, gitApp.Name)
+	if err != nil || dep.Status != "succeeded" {
+		t.Fatalf("git node: %+v %v", dep, err)
+	}
+	checkVersion(dep.AssignedPort, "1.0.0")
+	if err := os.WriteFile(filepath.Join(localAppDir, "build.js"), []byte("process.exit(1)"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if failed, err := cli.Deploy(ctx, app.Name); err == nil && failed.Status != "failed" {
+		t.Fatal("expected build failure")
 	}
 	checkVersion(rb.AssignedPort, "1.0.0")
 }

@@ -89,9 +89,9 @@ func (m Manifest) Validate() error {
 	}
 	if m.Runtime.Type != "" {
 		switch RuntimeType(m.Runtime.Type) {
-		case RuntimeAuto, RuntimePython, RuntimeGo:
+		case RuntimeAuto, RuntimePython, RuntimeGo, RuntimeNode:
 		default:
-			return NewValidationError("runtime.type", "must be one of: auto, python, go")
+			return NewValidationError("runtime.type", "must be one of: auto, python, go, node")
 		}
 	}
 	if m.Deployment.Strategy != "" {

@@ -27,9 +27,10 @@ var defaultExcludedDirs = map[string]bool{
 }
 
 type CopyRequest struct {
-	SourceDir string
-	DestDir   string
-	LogWriter io.Writer
+	SkipNodeModules bool
+	SourceDir       string
+	DestDir         string
+	LogWriter       io.Writer
 }
 
 type SnapshotInfo struct {
@@ -100,7 +101,7 @@ func CopyLocalDir(ctx context.Context, req CopyRequest) (SnapshotInfo, error) {
 		}
 
 		name := d.Name()
-		if d.IsDir() && defaultExcludedDirs[name] {
+		if d.IsDir() && (defaultExcludedDirs[name] || (req.SkipNodeModules && name == "node_modules")) {
 			return filepath.SkipDir
 		}
 
