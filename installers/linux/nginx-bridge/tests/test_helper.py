@@ -983,6 +983,29 @@ server {{
         self.assertFalse(self.runner.reload_called())
         self.assertEqual(self.published_snapshot(), {})
 
+    def test_conflicting_server_name_warning_for_unmanaged_host_does_not_block_reload(self) -> None:
+        self.write_site(
+            "app.example.com.conf",
+            canonical_http_site("app.example.com", str(self.acme_dir)),
+        )
+        self.runner.nginx_test_result = helper.CommandResult(
+            0,
+            stderr='nginx: [warn] conflicting server name "other.example.com" on 0.0.0.0:80, ignored\n'
+            "nginx: configuration file /etc/nginx/nginx.conf test is successful\n",
+        )
+        self.write_trigger(
+            {
+                "version": 1,
+                "request_id": "req-warn-unmanaged",
+                "action": "apply",
+                "check_hostnames": ["app.example.com"],
+            }
+        )
+        res = self.run_helper()
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(self.runner.reload_called())
+        self.assertIn("app.example.com.conf", self.published_snapshot())
+
     # --- Certbot ok (--email=...) & failure ---
 
     def test_certbot_success_uses_webroot_and_single_email_arg(self) -> None:

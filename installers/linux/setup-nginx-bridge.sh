@@ -30,6 +30,11 @@ SERVICE_UNIT_DST="/etc/systemd/system/orbix-nginx-reload.service"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BRIDGE_SRC_DIR="${SCRIPT_DIR}/nginx-bridge"
+# The self-updater stages release files flat (/var/lib/orbix/updates/staged/<version>/),
+# so accept the bridge files next to this script when nginx-bridge/ is absent.
+if [[ ! -d "${BRIDGE_SRC_DIR}" && -f "${SCRIPT_DIR}/orbix-nginx-reload" ]]; then
+  BRIDGE_SRC_DIR="${SCRIPT_DIR}"
+fi
 
 DRY_RUN=false
 UNINSTALL_BRIDGE=false

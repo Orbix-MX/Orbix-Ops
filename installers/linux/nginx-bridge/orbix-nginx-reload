@@ -62,7 +62,7 @@ UPSTREAM_ADDR_RE = re.compile(r"\A[A-Za-z0-9.\[\]:-]{1,255}\Z")
 NGINX_VERSION_RE = re.compile(r"nginx/([0-9]+(?:\.[0-9]+)*)")
 CONFIG_FILE_HEADER_RE = re.compile(r"^# configuration file (.+):\s*$")
 CONFLICTING_SERVER_NAME_RE = re.compile(
-    r"conflicting server name", re.IGNORECASE
+    r'conflicting server name "([^"]*)"', re.IGNORECASE
 )
 TIMEOUT_RE = re.compile(r"\A[0-9]+(ms|s|m|h|d)?\Z")
 BODY_SIZE_RE = re.compile(r"\A[0-9]+[kKmMgG]?\Z")
@@ -1249,10 +1249,17 @@ def handle_apply(
                     reloaded=False,
                 )
 
-    # Step 4: Validate Nginx configuration with `nginx -t` (fail on conflicting server name too).
+    # Step 4: Validate Nginx configuration with `nginx -t` (fail on conflicts with managed hostnames too).
     test_res = runner(["nginx", "-t"])
     combined_test = "\n".join(part for part in (test_res.stderr, test_res.stdout) if part)
-    if test_res.returncode != 0 or CONFLICTING_SERVER_NAME_RE.search(combined_test):
+    # Only conflicts on Orbix-managed hostnames block the reload; pre-existing
+    # conflicts between the operator's own sites are not ours to fix.
+    managed_hostnames = {name[: -len(".conf")].lower() for name in validated_sites}
+    managed_conflict = any(
+        match.group(1).lower() in managed_hostnames
+        for match in CONFLICTING_SERVER_NAME_RE.finditer(combined_test)
+    )
+    if test_res.returncode != 0 or managed_conflict:
         restore_published_sites(cfg.published_dir, previous_published)
         err_text = truncate_utf8(test_res.stderr or test_res.stdout or "nginx -t failed")
         return build_status(

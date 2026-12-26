@@ -27,6 +27,13 @@ var AllowedReleaseFiles = map[string]os.FileMode{
 	"orbixd.service":    0o644,
 	"install.sh":        0o755,
 	"uninstall.sh":      0o755,
+	// Linux Nginx bridge (staged flat; setup-nginx-bridge.sh falls back to its own
+	// directory when nginx-bridge/ is absent). These are never applied as binaries:
+	// the operator runs setup-nginx-bridge.sh with sudo.
+	"setup-nginx-bridge.sh":      0o755,
+	"orbix-nginx-reload":         0o755,
+	"orbix-nginx-reload.path":    0o644,
+	"orbix-nginx-reload.service": 0o644,
 }
 
 type StagedManifest struct {
