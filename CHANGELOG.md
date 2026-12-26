@@ -7,6 +7,49 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ---
 
+## [v0.4.0-beta.1] - 2026-12-26
+
+> Pre-release: el puente Nginx está verificado con pruebas unitarias e integración en Windows, pero **todavía no en un VPS Ubuntu real**. Úsalo primero en un servidor de pruebas.
+
+### Added
+- **Nuevo modo de exposición `nginx_https` (Nginx existente del VPS como borde público)**: para servidores donde Nginx ya ocupa `:80`/`:443`. Orbix genera un vhost por dominio que Nginx sirve con TLS y reenvía al edge interno de Caddy (`127.0.0.1:20180`). Los deploys blue-green siguen actualizando solo Caddy y **no recargan Nginx**.
+- **Activación y configuración desde el panel web**: tarjeta **Settings › Proxy › Nginx** con estado del puente (instalado, habilitado, versión de Nginx, Certbot detectado, sitios gestionados, última recarga y último error), comando de bootstrap copiable cuando el puente no está instalado y formulario para habilitar/deshabilitar y elegir TLS: `none` (solo HTTP), `certbot` (Let's Encrypt HTTP-01 con `certbot certonly --webroot`) o `wildcard` (certificado existente).
+- Opción **External Nginx (VPS :80/:443)** en los selectores de modo de exposición del asistente de aplicaciones, del detalle de aplicación y de la vista de dominios; queda deshabilitada mientras la integración esté apagada.
+- **API**: `GET /api/v1/proxy/status` (estado combinado Caddy + Nginx) y `POST /api/v1/proxy/nginx/setup`; `expose_mode` acepta `nginx_https`. Documentado en `openapi.yaml`.
+- **CLI**: `orbix proxy status` y `orbix proxy nginx configure [--enable|--disable] [--tls none|certbot|wildcard] [--certbot-email] [--wildcard-cert] [--wildcard-key]`; `orbix domains add --mode nginx_https`.
+- **Instalador Linux** `installers/linux/setup-nginx-bridge.sh` (bootstrap único con `sudo`, idempotente, con `--dry-run`): guarda una copia de `nginx -T`, instala el include gestionado al **final** del orden de carga (`sites-enabled/zz-orbix-managed` o `conf.d/zz-orbix-managed.conf`), el helper privilegiado `/usr/local/libexec/orbix-nginx-reload` (python3, solo stdlib) y las unidades `orbix-nginx-reload.path`/`.service`. No activa la integración ni modifica vhosts existentes. El tarball de Linux de la release incluye `setup-nginx-bridge.sh` y la carpeta `nginx-bridge/`.
+
+### Changed
+- `orbixd` regenera en segundo plano, al arrancar, los vhosts gestionados por Orbix cuando la integración Nginx está habilitada.
+- `config.json` incorpora la sección `nginx` (rutas fijadas por el instalador); el estado habilitado y el modo TLS se guardan en `system_settings` y se editan desde la web o la CLI sin reiniciar el daemon.
+- `installers/linux/uninstall.sh` retira el puente Nginx (include, helper, unidades y vhosts publicados) validando `nginx -t` antes de recargar. Conserva certificados y los vhosts propuestos por Orbix.
+
+### Fixed
+- Al editar una aplicación existente, el asistente ya no reinicia el modo de exposición a `cloudflare_tunnel`: lo toma del dominio actual de la aplicación.
+
+### Security
+- `orbixd` sigue corriendo como `orbix` con `NoNewPrivileges=true`. Solo propone vhosts en su carpeta; el helper root valida cada propuesta con una **lista blanca de directivas** (sin `include`, `default_server`, `server_name` comodín, opciones de socket en `listen`, `root`/`proxy_pass` ajenos ni certificados fuera de las rutas permitidas) y publica esos mismos bytes en `/etc/nginx/orbix-sites` (propiedad de root), que es lo único que Nginx incluye. Esto cierra la ventana entre validación y recarga.
+- **No altera los sitios existentes del servidor**: el include de Orbix nunca puede convertirse en servidor por defecto, un dominio ya declarado por un vhost propio se rechaza con `409` indicando el archivo que lo declara, cada cambio pasa `nginx -t` antes de `systemctl reload nginx` y, si falla, se restaura la configuración publicada anterior.
+- Ante una colisión de dominio Orbix no persiste el dominio y **no borra registros DNS** (el registro A existente lo necesita el sitio que ya sirve ese nombre).
+- Certbot solo se invoca como `certonly --webroot` (nunca el plugin `--nginx`, que edita vhosts). Todos los comandos se ejecutan con listas de argumentos, sin shell.
+
+### Impacto
+- `orbixd`: nuevo adaptador `internal/adapter/proxy/nginx`, nuevos endpoints y reconciliación al arrancar. Sin cambios para instalaciones que no usan `nginx_https`.
+- `orbix` CLI: nuevos subcomandos `proxy`.
+- `orbix-desktop` y panel web: tarjeta de Proxy, nueva opción de exposición y fix del asistente.
+- SQLite: **sin migraciones nuevas** (`expose_mode` ya era `TEXT` sin `CHECK`; los ajustes usan `system_settings`).
+- Linux: el puente requiere `nginx`, `python3` y `systemd`; `certbot` solo para el modo `certbot`. En Windows la tarjeta muestra "solo disponible en Linux".
+
+### Docs
+- Plan `docs/plans/nginx-proxy.md`, contrato `docs/architecture/nginx-bridge-protocol.md`, sección **Usar el Nginx existente del VPS** en `docs/guides/UBUNTU.md`, modelo de amenazas en `docs/architecture/SECURITY.md` y `docs/PROGRESS.md`.
+
+### Tests
+- Adaptador Nginx: renderizado de los tres modos TLS e invariantes de la plantilla, rollback, flujo Certbot en dos fases, transportes y estado no bloqueante.
+- Servicio y API: activación con y sin puente, desactivación con dominios activos, colisiones sin tocar DNS, reconciliación asíncrona y autenticación.
+- Helper Python (21 casos con `nginx`/`systemctl`/`certbot` simulados): lista blanca, colisiones, symlinks, manipulación tras validar, restauración ante fallo y argumentos de Certbot.
+
+---
+
 ## [v0.3.1-beta.2] - 2026-12-25
 
 ### Fixed
