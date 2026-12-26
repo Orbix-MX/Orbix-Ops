@@ -132,6 +132,8 @@ func (s *AdminServer) registerV1Routes(r chi.Router) {
 		r.Post("/setup", s.handleTunnelSetup)
 		r.Get("/status", s.handleTunnelStatus)
 	})
+	r.Get("/proxy/status", s.handleProxyStatus)
+	r.Post("/proxy/nginx/setup", s.handleNginxSetup)
 	r.Route("/dns/godaddy", func(r chi.Router) {
 		r.Post("/setup", s.handleGoDaddySetup)
 		r.Get("/status", s.handleGoDaddyStatus)

@@ -20,6 +20,7 @@ import (
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/logs"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/process"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/proxy/caddy"
+	"github.com/orbix-deploy/orbix-deploy/internal/adapter/proxy/nginx"
 	rt "github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/golang"
 	"github.com/orbix-deploy/orbix-deploy/internal/adapter/runtime/node"
@@ -194,15 +195,28 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	appSvc := service.NewApplicationService(store, store, logger)
 	sysSvc := service.NewSystemService(store, cfg.DataDir, cfg.AdminAddr)
 	envSvc := service.NewEnvService(appSvc, store, secretMgr, store, logger)
+	// Nginx bridge (Linux only; on other platforms Status reports Supported=false).
+	// Paths come from config.json, written once by installers/linux/setup-nginx-bridge.sh.
+	nginxMgr := nginx.New(nginx.Config{
+		SitesDir:        cfg.Nginx.SitesDir,
+		AcmeWebroot:     cfg.Nginx.AcmeWebroot,
+		UpstreamAddr:    cfg.EffectiveNginxUpstream(),
+		ReloadMode:      cfg.Nginx.ReloadMode,
+		TriggerFile:     cfg.Nginx.TriggerFile,
+		StatusFile:      cfg.Nginx.StatusFile,
+		AllowedCertDirs: cfg.Nginx.AllowedCertDirs,
+	}, logger)
 	networkSvc := service.NewNetworkService(service.NetworkServiceConfig{
-		Apps:          appSvc,
-		EnvService:    envSvc,
-		Repo:          store,
-		ProcManager:   procMgr,
-		CaddyManager:  caddyMgr,
-		TunnelManager: tunnelMgr,
-		Audit:         store,
-		Logger:        logger,
+		Apps:                 appSvc,
+		EnvService:           envSvc,
+		Repo:                 store,
+		ProcManager:          procMgr,
+		CaddyManager:         caddyMgr,
+		TunnelManager:        tunnelMgr,
+		Nginx:                nginxMgr,
+		NginxAllowedCertDirs: cfg.Nginx.AllowedCertDirs,
+		Audit:                store,
+		Logger:               logger,
 	})
 	deploySvc := service.NewDeploymentService(service.DeploymentServiceConfig{
 		Apps:        appSvc,
@@ -249,6 +263,15 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		}
 	})
 	networkSvc.StartConfiguredTunnelOnBoot(ctx)
+	// Regenerate Orbix-managed Nginx vhosts in the background: with certbot it can
+	// take minutes and must not delay the Admin API. No-op when the bridge is disabled.
+	go func() {
+		rctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		if err := networkSvc.ReconcileNginx(rctx); err != nil {
+			logger.Warn("failed to reconcile nginx vhosts on boot", slog.String("error", err.Error()))
+		}
+	}()
 	jobWorker.Start(ctx)
 	updateSvc.Start(ctx)
 
