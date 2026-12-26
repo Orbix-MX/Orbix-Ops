@@ -36,7 +36,10 @@ jobs:
             mkdir -p "${STAGE}"
             GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/orbixd" ./cmd/orbixd
             GOOS=linux GOARCH="${ARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/orbix" ./cmd/orbix
-            cp installers/linux/orbixd.service installers/linux/install.sh installers/linux/uninstall.sh "${STAGE}/"
+            cp installers/linux/orbixd.service installers/linux/install.sh installers/linux/uninstall.sh installers/linux/setup-nginx-bridge.sh "${STAGE}/"
+            mkdir -p "${STAGE}/nginx-bridge"
+            install -m 0755 installers/linux/nginx-bridge/orbix-nginx-reload "${STAGE}/nginx-bridge/"
+            cp installers/linux/nginx-bridge/orbix-nginx-reload.path installers/linux/nginx-bridge/orbix-nginx-reload.service "${STAGE}/nginx-bridge/"
             tar -czf "dist/orbix-deploy-${VERSION}-linux-${ARCH}.tar.gz" -C dist "orbix-deploy-${VERSION}-linux-${ARCH}"
           done
       - uses: actions/upload-artifact@v4

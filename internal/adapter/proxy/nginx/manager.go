@@ -87,7 +87,7 @@ func (m *Manager) ready(ctx context.Context) error {
 	}
 	info, err := os.Stat(m.cfg.SitesDir)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("%w: bridge not installed: run sudo installers/linux/setup-nginx-bridge.sh", core.ErrConflict)
+		return fmt.Errorf("%w: bridge not installed: run sudo bash setup-nginx-bridge.sh (Linux release tarball; installers/linux/ in the repo)", core.ErrConflict)
 	}
 	return nil
 }

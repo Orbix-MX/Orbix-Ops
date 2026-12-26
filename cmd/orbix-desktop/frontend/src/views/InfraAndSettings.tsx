@@ -1215,13 +1215,13 @@ export function SettingsView({
                   </div>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 font-mono text-[11px] bg-slate-950 text-slate-100 rounded px-2.5 py-1.5 overflow-x-auto">
-                      {nginx.bootstrap_hint || "sudo bash installers/linux/setup-nginx-bridge.sh"}
+                      {nginx.bootstrap_hint || "sudo bash setup-nginx-bridge.sh"}
                     </code>
                     <Button
                       size="sm"
                       variant="secondary"
                       onClick={() => {
-                        const cmd = nginx.bootstrap_hint || "sudo bash installers/linux/setup-nginx-bridge.sh";
+                        const cmd = nginx.bootstrap_hint || "sudo bash setup-nginx-bridge.sh";
                         navigator.clipboard?.writeText(cmd);
                         notify("Bootstrap command copied to clipboard");
                       }}

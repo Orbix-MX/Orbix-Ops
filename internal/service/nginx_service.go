@@ -126,7 +126,7 @@ func (s *NetworkService) SetupNginx(ctx context.Context, actor string, req Nginx
 	}
 	if settings.Enabled {
 		if s.nginxMgr == nil {
-			return NginxStatusView{}, fmt.Errorf("%w: nginx bridge unavailable; run 'sudo bash installers/linux/setup-nginx-bridge.sh'", core.ErrConflict)
+			return NginxStatusView{}, fmt.Errorf("%w: nginx bridge unavailable; run 'sudo bash setup-nginx-bridge.sh' (Linux release tarball; installers/linux/ in the repo)", core.ErrConflict)
 		}
 		probe, err := s.nginxMgr.Probe(ctx, settings)
 		if err != nil {
@@ -194,7 +194,7 @@ func (s *NetworkService) nginxStatus(ctx context.Context) NginxStatusView {
 		view.ManagedSites = []string{}
 	}
 	if view.Supported && !view.BridgeInstalled {
-		view.BootstrapHint = "sudo bash installers/linux/setup-nginx-bridge.sh"
+		view.BootstrapHint = "sudo bash setup-nginx-bridge.sh"
 	}
 	return view
 }

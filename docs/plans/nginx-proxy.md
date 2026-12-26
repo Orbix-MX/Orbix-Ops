@@ -186,7 +186,7 @@ La configuración se divide en dos niveles para que la web pueda activar la inte
   - Mostrar aviso claro si el usuario selecciona un modo no configurado (`cloudflare_tunnel` sin túnel o `nginx_https` sin puente Nginx).
 - En **Infrastructure / Settings** (`InfraAndSettings.tsx`), tarjeta **Proxy › Nginx del servidor** junto a las de Cloudflare Tunnel y GoDaddy:
   - **Estado**: Caddy loopback, `BridgeInstalled`, habilitado/deshabilitado, modo TLS, sitios gestionados, última recarga y último error.
-  - **Puente no instalado**: la tarjeta muestra el comando exacto de bootstrap (`sudo bash installers/linux/setup-nginx-bridge.sh`) con botón de copiar y un botón **Volver a comprobar**; el interruptor de activación queda deshabilitado.
+  - **Puente no instalado**: la tarjeta muestra el comando exacto de bootstrap (`sudo bash setup-nginx-bridge.sh`, desde el tarball de Linux de la release) con botón de copiar y un botón **Volver a comprobar**; el interruptor de activación queda deshabilitado.
   - **Formulario de activación**: interruptor *Habilitar Nginx externo*, selector TLS (`Sin TLS (solo HTTP)` / `Certbot (Let's Encrypt HTTP-01)` / `Certificado wildcard existente`), campo email (solo Certbot) y rutas cert/key (solo wildcard), con validación en cliente que replica la del servidor.
   - **Guardar** llama a `SetupNginx`; mientras corre el `Probe` muestra *Verificando puente…*; los `409` se muestran con el mensaje accionable del servidor (p. ej. qué dominios bloquean la desactivación).
   - En el selector **Domain Expose Mode**, la opción `nginx_https` se muestra deshabilitada con enlace a esta tarjeta mientras `nginx_enabled=false`.

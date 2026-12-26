@@ -205,12 +205,12 @@ orbix metrics mi-app
 ### Usar el Nginx existente del VPS (`nginx_https`)
 Si Nginx ya ocupa `:80`/`:443` (otros sitios, o el propio panel web), Orbix no levanta Caddy en esos puertos: genera un vhost por dominio que Nginx sirve y reenvía al edge interno de Caddy (`127.0.0.1:20180`). Los deploys blue-green no recargan Nginx.
 
-**1. Bootstrap único (SSH, como root).** Requiere `nginx` activo, `python3` y que `nginx -t` pase:
+**1. Bootstrap único (SSH, como root).** Requiere `nginx` activo, `python3` y que `nginx -t` pase. Ejecútalo desde la carpeta extraída del tarball de Linux de la release (incluye `setup-nginx-bridge.sh` y `nginx-bridge/`; en el código fuente están en `installers/linux/`):
 ```bash
-sudo bash installers/linux/setup-nginx-bridge.sh --dry-run
+sudo bash setup-nginx-bridge.sh --dry-run
 ```
 ```bash
-sudo bash installers/linux/setup-nginx-bridge.sh
+sudo bash setup-nginx-bridge.sh
 ```
 El script guarda una copia de `nginx -T`, crea `/var/lib/orbix/nginx/{sites,acme}` y `/etc/nginx/orbix-sites` (vhosts validados y publicados por el helper root; Nginx solo lee esta carpeta), instala el include al **final** del orden de carga (`/etc/nginx/sites-enabled/zz-orbix-managed` o `conf.d/zz-orbix-managed.conf`), el helper `/usr/local/libexec/orbix-nginx-reload` y las unidades `orbix-nginx-reload.path`/`.service`, y escribe las rutas en `config.json`. **No** modifica tus vhosts, **no** activa la integración y deja `orbixd.service` con `NoNewPrivileges=true`.
 
