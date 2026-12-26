@@ -193,10 +193,40 @@ orbix metrics mi-app
   ```bash
   orbix domains add mi-app app.tudominio.com --mode direct_https
   ```
+- **Nginx que ya corre en el VPS (`:80`/`:443`)** — ver [Usar el Nginx existente del VPS](#usar-el-nginx-existente-del-vps-nginx_https):
+  ```bash
+  orbix domains add mi-app app.tudominio.com --mode nginx_https
+  ```
 - **Solo local en Caddy (`127.0.0.1:20180`)**:
   ```bash
   orbix domains add mi-app mi-app.local --mode local_only
   ```
+
+### Usar el Nginx existente del VPS (`nginx_https`)
+Si Nginx ya ocupa `:80`/`:443` (otros sitios, o el propio panel web), Orbix no levanta Caddy en esos puertos: genera un vhost por dominio que Nginx sirve y reenvía al edge interno de Caddy (`127.0.0.1:20180`). Los deploys blue-green no recargan Nginx.
+
+**1. Bootstrap único (SSH, como root).** Requiere `nginx` activo, `python3` y que `nginx -t` pase:
+```bash
+sudo bash installers/linux/setup-nginx-bridge.sh --dry-run
+```
+```bash
+sudo bash installers/linux/setup-nginx-bridge.sh
+```
+El script guarda una copia de `nginx -T`, crea `/var/lib/orbix/nginx/{sites,acme}` y `/etc/nginx/orbix-sites` (vhosts validados y publicados por el helper root; Nginx solo lee esta carpeta), instala el include al **final** del orden de carga (`/etc/nginx/sites-enabled/zz-orbix-managed` o `conf.d/zz-orbix-managed.conf`), el helper `/usr/local/libexec/orbix-nginx-reload` y las unidades `orbix-nginx-reload.path`/`.service`, y escribe las rutas en `config.json`. **No** modifica tus vhosts, **no** activa la integración y deja `orbixd.service` con `NoNewPrivileges=true`.
+
+**2. Activar desde el panel web** (`Settings › Proxy › Nginx`) o desde la CLI:
+```bash
+orbix proxy nginx configure --enable --tls certbot --certbot-email ops@tudominio.com
+```
+Modos TLS: `none` (solo HTTP), `certbot` (`certbot certonly --webroot`, HTTP-01; el DNS del dominio debe apuntar al VPS) o `wildcard` (`--wildcard-cert`/`--wildcard-key` dentro de `/etc/letsencrypt/live`, `/etc/letsencrypt/archive` o `/etc/ssl/orbix`).
+
+**3. Agregar dominios** con el modo `External Nginx` en la UI o `--mode nginx_https`. Estado: `orbix proxy status`.
+
+**Qué esperar**
+- Un dominio que ya está en un vhost tuyo se rechaza con `409` indicando el archivo que lo declara; no se crea nada.
+- Cada cambio valida con `nginx -t` y solo entonces ejecuta `systemctl reload nginx` (graceful). La recarga aplica **toda** la configuración: si tienes un vhost propio roto, Orbix no podrá recargar (lo verás en la tarjeta de Proxy) y si tenías cambios válidos sin recargar, entrarán en vigor.
+- Desactivar con dominios `nginx_https` activos devuelve `409` con la lista; quítalos o cambia su modo antes.
+- `uninstall.sh` retira el include, el helper y las unidades validando `nginx -t`; conserva vhosts generados y certificados.
 
 ### Ciclo de vida y rollback
 ```bash
