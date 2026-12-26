@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -460,6 +461,18 @@ func TestRealNginxSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// nginx -t binds every listen socket; unprivileged CI runners cannot bind :80
+	// and may lack IPv6. Only the listen lines are rewritten in this test copy.
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	freeAddr := probe.Addr().String()
+	_ = probe.Close()
+	data = []byte(strings.NewReplacer(
+		"listen 80;", "listen "+freeAddr+";",
+		"listen [::]:80;", "",
+	).Replace(string(data)))
 	vhost := filepath.Join(m.cfg.SitesDir, "app.example.com.conf")
 	if err = atomicWrite(vhost, data); err != nil {
 		t.Fatal(err)
