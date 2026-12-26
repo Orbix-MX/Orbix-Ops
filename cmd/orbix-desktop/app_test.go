@@ -66,6 +66,47 @@ func TestDesktopAppBindingsAndDaemonIndependenceOnClose(t *testing.T) {
 					AssetName: "orbix-deploy-0.2.0-windows-amd64.zip",
 				},
 			})
+		case "/api/v1/proxy/status":
+			_ = json.NewEncoder(w).Encode(contracts.ProxyStatusDTO{
+				CaddyRunning:    true,
+				CaddyProxyAddr:  "127.0.0.1:20180",
+				CaddyRouteCount: 2,
+				Nginx: contracts.NginxStatusDTO{
+					Supported:       true,
+					Enabled:         false,
+					BridgeInstalled: true,
+					ReloadMode:      "systemd_path",
+					SitesDir:        "/var/lib/orbix/nginx/sites",
+					TLSMode:         "none",
+					CertbotFound:    true,
+					NginxVersion:    "nginx/1.24.0",
+					ManagedSites:    []string{},
+				},
+			})
+		case "/api/v1/proxy/nginx/setup":
+			var req contracts.NginxSetupRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if !req.Enabled {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(contracts.ErrorResponse{
+					Code:    "conflict",
+					Message: "cannot disable nginx while domains use nginx_https: app.example.com",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(contracts.NginxStatusDTO{
+				Supported:       true,
+				Enabled:         req.Enabled,
+				BridgeInstalled: true,
+				TLSMode:         req.TLSMode,
+				CertbotEmail:    req.CertbotEmail,
+				CertbotFound:    true,
+				NginxVersion:    "nginx/1.24.0",
+				ManagedSites:    []string{"app.example.com"},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -104,6 +145,24 @@ func TestDesktopAppBindingsAndDaemonIndependenceOnClose(t *testing.T) {
 	}
 	if build := app.GetDesktopBuildInfo(); build.Version == "" {
 		t.Fatalf("expected non-empty desktop build version: %+v", build)
+	}
+
+	proxySt, err := app.GetProxyStatus()
+	if err != nil || !proxySt.CaddyRunning || !proxySt.Nginx.Supported || !proxySt.Nginx.BridgeInstalled {
+		t.Fatalf("unexpected GetProxyStatus: %+v err=%v", proxySt, err)
+	}
+
+	nginxSt, err := app.SetupNginx(contracts.NginxSetupRequest{
+		Enabled:      true,
+		TLSMode:      "certbot",
+		CertbotEmail: "ops@example.com",
+	})
+	if err != nil || !nginxSt.Enabled || nginxSt.TLSMode != "certbot" || nginxSt.CertbotEmail != "ops@example.com" {
+		t.Fatalf("unexpected SetupNginx enable: %+v err=%v", nginxSt, err)
+	}
+
+	if _, err := app.SetupNginx(contracts.NginxSetupRequest{Enabled: false, TLSMode: "none"}); err == nil || !strings.Contains(err.Error(), "app.example.com") {
+		t.Fatalf("expected conflict error with domain list on disable, got: %v", err)
 	}
 
 	// Closing the Desktop UI MUST NOT send any stop/shutdown signal to orbixd!

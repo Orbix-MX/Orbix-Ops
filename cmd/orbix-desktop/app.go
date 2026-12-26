@@ -459,6 +459,26 @@ func (a *DesktopApp) SetupGoDaddy(req contracts.GoDaddySetupRequest) (contracts.
 	return cli.SetupGoDaddy(ctx, req)
 }
 
+func (a *DesktopApp) GetProxyStatus() (contracts.ProxyStatusDTO, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.ProxyStatusDTO{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return cli.ProxyStatus(ctx)
+}
+
+func (a *DesktopApp) SetupNginx(req contracts.NginxSetupRequest) (contracts.NginxStatusDTO, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.NginxStatusDTO{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	return cli.SetupNginx(ctx, req)
+}
+
 func (a *DesktopApp) GetWebhookStatus(idOrName string) (contracts.WebhookStatusResponse, error) {
 	cli, err := a.client()
 	if err != nil {

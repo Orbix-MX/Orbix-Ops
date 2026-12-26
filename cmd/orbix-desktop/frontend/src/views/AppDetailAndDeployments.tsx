@@ -23,8 +23,11 @@ import {
   EnvVarDTO,
   LogEntryDTO,
   ProcessMetricsDTO,
+  ProxyStatusDTO,
+  TunnelStatusDTO,
   WebhookStatusResponse,
   formatBytes,
+  formatExposeMode,
   formatUptime,
   formatValidationErrors,
   getBridge,
@@ -32,6 +35,7 @@ import {
   subscribeLogs,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, Select, statusTone } from "../components/ui";
+import { DomainExposeModeNotices, DomainExposeModeSelect } from "../components/DomainExposeMode";
 
 const TERMINAL_DEPLOYMENT_STATUSES = ["succeeded", "failed", "cancelled", "rolled_back"];
 const ACTIVE_DEPLOYMENT_POLL_MS = 3000;
@@ -74,12 +78,20 @@ function useDeploymentsPolling(
 
 export function AppDetailView({
   app,
+  proxyStatus,
+  tunnel,
+  onOpenProxySettings,
+  onOpenSettings,
   onBack,
   onEditDraft,
   onRefreshApps,
   notify,
 }: {
   app: ApplicationDTO;
+  proxyStatus?: ProxyStatusDTO | null;
+  tunnel?: TunnelStatusDTO | null;
+  onOpenProxySettings?: () => void;
+  onOpenSettings?: () => void;
   onBack: () => void;
   onEditDraft: (app: ApplicationDTO) => void;
   onRefreshApps: () => void;
@@ -543,42 +555,59 @@ export function AppDetailView({
 
       {tab === "domains" && (
         <Card className="p-5 space-y-4">
-          <div className="flex flex-wrap gap-2 items-end">
-            <div className="flex-1 min-w-[220px]">
-              <Label>Hostname</Label>
-              <Input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="agent.example.com" />
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap gap-2 items-end">
+              <div className="flex-1 min-w-[220px]">
+                <Label>Hostname</Label>
+                <Input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="agent.example.com" />
+              </div>
+              <div className="w-72">
+                <Label>Expose Mode</Label>
+                <DomainExposeModeSelect
+                  value={exposeMode}
+                  onChange={setExposeMode}
+                  proxyStatus={proxyStatus}
+                />
+              </div>
+              <Button
+                disabled={busy || !hostname.trim()}
+                onClick={() =>
+                  runOp(async () => {
+                    await getBridge().AddDomain({ app: app.name, hostname: hostname.trim(), expose_mode: exposeMode });
+                    setHostname("");
+                  }, `Attached "${hostname.trim()}" (${formatExposeMode(exposeMode)})`)
+                }
+              >
+                <Globe className="h-4 w-4" /> Attach Domain
+              </Button>
             </div>
-            <div className="w-64">
-              <Label>Expose Mode</Label>
-              <Select value={exposeMode} onChange={(e) => setExposeMode(e.target.value)}>
-                <option value="cloudflare_tunnel">Cloudflare Tunnel (0 open ports)</option>
-                <option value="direct_https">Direct HTTPS (GoDaddy / External DNS)</option>
-                <option value="local_only">Local Caddy Only</option>
-              </Select>
-            </div>
-            <Button
-              disabled={busy || !hostname.trim()}
-              onClick={() =>
-                runOp(async () => {
-                  await getBridge().AddDomain({ app: app.name, hostname: hostname.trim(), expose_mode: exposeMode });
-                  setHostname("");
-                }, `Attached "${hostname.trim()}" (${exposeMode})`)
-              }
-            >
-              <Globe className="h-4 w-4" /> Attach Domain
-            </Button>
+            <DomainExposeModeNotices
+              value={exposeMode}
+              proxyStatus={proxyStatus}
+              tunnel={tunnel}
+              onOpenProxySettings={onOpenProxySettings}
+              onOpenSettings={onOpenSettings}
+            />
           </div>
           <div className="divide-y border rounded-lg">
             {domains.map((d) => (
-              <div key={d.id} className="px-3 py-2.5 flex items-center justify-between text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono">{d.hostname}</span>
-                  <Badge tone="info">{d.expose_mode || "cloudflare_tunnel"}</Badge>
-                  <Badge tone={statusTone(d.tunnel_route_status)}>{d.tunnel_route_status}</Badge>
-                  {d.expose_mode === "direct_https" && d.dns_provider === "manual" && (
-                    <span className="text-xs font-mono text-amber-600 dark:text-amber-400">
-                      A → {d.public_ip || "<public IP>"} (ports 80/443)
-                    </span>
+              <div key={d.id} className="px-3 py-2.5 flex items-center justify-between gap-2 text-sm">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{d.hostname}</span>
+                    <Badge tone="info">{formatExposeMode(d.expose_mode)}</Badge>
+                    <Badge tone={statusTone(d.tunnel_route_status)}>{d.tunnel_route_status}</Badge>
+                    {d.expose_mode === "direct_https" && d.dns_provider === "manual" && (
+                      <span className="text-xs font-mono text-amber-600 dark:text-amber-400">
+                        A → {d.public_ip || "<public IP>"} (ports 80/443)
+                      </span>
+                    )}
+                    {d.expose_mode === "nginx_https" && d.dns_provider === "godaddy" && d.public_ip && (
+                      <span className="text-xs font-mono text-slate-500">GoDaddy A → {d.public_ip}</span>
+                    )}
+                  </div>
+                  {d.last_error && (
+                    <div className="text-xs font-mono text-rose-500">{d.last_error}</div>
                   )}
                 </div>
                 <Button

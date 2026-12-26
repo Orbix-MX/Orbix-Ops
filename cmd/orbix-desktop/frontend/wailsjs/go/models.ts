@@ -663,6 +663,62 @@ export namespace contracts {
 		    return a;
 		}
 	}
+	export class NginxSetupRequest {
+	    enabled: boolean;
+	    tls_mode: string;
+	    certbot_email?: string;
+	    wildcard_cert_path?: string;
+	    wildcard_key_path?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NginxSetupRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.tls_mode = source["tls_mode"];
+	        this.certbot_email = source["certbot_email"];
+	        this.wildcard_cert_path = source["wildcard_cert_path"];
+	        this.wildcard_key_path = source["wildcard_key_path"];
+	    }
+	}
+	export class NginxStatusDTO {
+	    supported: boolean;
+	    enabled: boolean;
+	    bridge_installed: boolean;
+	    reload_mode?: string;
+	    sites_dir?: string;
+	    tls_mode: string;
+	    certbot_email?: string;
+	    certbot_found: boolean;
+	    nginx_version?: string;
+	    managed_sites: string[];
+	    last_reload_at?: string;
+	    last_error?: string;
+	    bootstrap_hint?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NginxStatusDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.enabled = source["enabled"];
+	        this.bridge_installed = source["bridge_installed"];
+	        this.reload_mode = source["reload_mode"];
+	        this.sites_dir = source["sites_dir"];
+	        this.tls_mode = source["tls_mode"];
+	        this.certbot_email = source["certbot_email"];
+	        this.certbot_found = source["certbot_found"];
+	        this.nginx_version = source["nginx_version"];
+	        this.managed_sites = source["managed_sites"];
+	        this.last_reload_at = source["last_reload_at"];
+	        this.last_error = source["last_error"];
+	        this.bootstrap_hint = source["bootstrap_hint"];
+	    }
+	}
 	export class ProcessInstanceDTO {
 	    id: string;
 	    app_id: string;
@@ -738,6 +794,42 @@ export namespace contracts {
 	        this.cpu_percent = source["cpu_percent"];
 	        this.memory_bytes = source["memory_bytes"];
 	    }
+	}
+	export class ProxyStatusDTO {
+	    caddy_running: boolean;
+	    caddy_proxy_addr?: string;
+	    caddy_route_count: number;
+	    nginx: NginxStatusDTO;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyStatusDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.caddy_running = source["caddy_running"];
+	        this.caddy_proxy_addr = source["caddy_proxy_addr"];
+	        this.caddy_route_count = source["caddy_route_count"];
+	        this.nginx = this.convertValues(source["nginx"], NginxStatusDTO);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class RuntimeInfoDTO {
 	    type: string;

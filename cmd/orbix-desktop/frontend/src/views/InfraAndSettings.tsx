@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
+  Copy,
   Cpu,
   Download,
   Globe,
   KeyRound,
   Layers,
   LogOut,
+  Network,
   RefreshCw,
   Server,
   ShieldCheck,
@@ -21,27 +24,40 @@ import {
   DomainDTO,
   EnvVarDTO,
   GoDaddyStatusDTO,
+  NginxSetupRequest,
   ProcessMetricsDTO,
+  ProxyStatusDTO,
   RuntimeInfoDTO,
   SystemInfoResponse,
   TunnelStatusDTO,
   UpdateStatusDTO,
   WebSessionInfo,
+  extractErrorMessage,
   formatBytes,
+  formatExposeMode,
   formatUptime,
   getBridge,
   isWebMode,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, ProgressBar, Select, statusTone } from "../components/ui";
+import { DomainExposeModeNotices, DomainExposeModeSelect } from "../components/DomainExposeMode";
 
 export function DomainsView({
   apps,
   domains,
+  proxyStatus,
+  tunnel,
+  onOpenProxySettings,
+  onOpenSettings,
   onRefresh,
   notify,
 }: {
   apps: ApplicationDTO[];
   domains: DomainDTO[];
+  proxyStatus?: ProxyStatusDTO | null;
+  tunnel?: TunnelStatusDTO | null;
+  onOpenProxySettings?: () => void;
+  onOpenSettings?: () => void;
   onRefresh: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
 }) {
@@ -61,11 +77,11 @@ export function DomainsView({
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Domains & Routing</h1>
         <p className="text-sm text-slate-500">
-          Publish apps via Cloudflare Tunnel (zero open ports), Direct HTTPS (GoDaddy / external DNS + Caddy Let's Encrypt :80/:443), or Local Caddy only.
+          Publish apps via Cloudflare Tunnel (zero open ports), Direct HTTPS (GoDaddy / external DNS + Caddy Let's Encrypt :80/:443), External Nginx (VPS :80/:443), or Local Caddy only.
         </p>
       </div>
 
-      <Card className="p-5">
+      <Card className="p-5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
           <div className="md:col-span-3">
             <Label>Application</Label>
@@ -87,11 +103,11 @@ export function DomainsView({
           </div>
           <div className="md:col-span-3">
             <Label>Expose Mode</Label>
-            <Select value={exposeMode} onChange={(e) => setExposeMode(e.target.value)}>
-              <option value="cloudflare_tunnel">Cloudflare Tunnel (HTTPS, 0 ports)</option>
-              <option value="direct_https">Direct HTTPS (GoDaddy / External DNS)</option>
-              <option value="local_only">Local Caddy Only (HTTP)</option>
-            </Select>
+            <DomainExposeModeSelect
+              value={exposeMode}
+              onChange={setExposeMode}
+              proxyStatus={proxyStatus}
+            />
           </div>
           <div className="md:col-span-2">
             <Button
@@ -111,11 +127,11 @@ export function DomainsView({
                       `Attached "${res.hostname}" (Direct HTTPS). Point A record -> ${res.public_ip || "<public IP>"} and open ports 80/443.`
                     );
                   } else {
-                    notify(`Attached "${res.hostname}" (${res.expose_mode}) to "${appName}"`);
+                    notify(`Attached "${res.hostname}" (${formatExposeMode(res.expose_mode)}) to "${appName}"`);
                   }
                   onRefresh();
                 } catch (e) {
-                  notify(String(e), "err");
+                  notify(extractErrorMessage(e), "err");
                 } finally {
                   setBusy(false);
                 }
@@ -125,6 +141,13 @@ export function DomainsView({
             </Button>
           </div>
         </div>
+        <DomainExposeModeNotices
+          value={exposeMode}
+          proxyStatus={proxyStatus}
+          tunnel={tunnel}
+          onOpenProxySettings={onOpenProxySettings}
+          onOpenSettings={onOpenSettings}
+        />
       </Card>
 
       <Card className="overflow-hidden">
@@ -152,8 +175,10 @@ export function DomainsView({
                   <td className="px-4 py-3 font-mono text-xs">{d.hostname}</td>
                   <td className="px-4 py-3">{appNameByID(d.app_id)}</td>
                   <td className="px-4 py-3 text-xs">
-                    <div className="font-medium">{d.expose_mode || "cloudflare_tunnel"}</div>
-                    <div className="text-slate-500">{d.dns_provider || (d.tls_verified ? "cloudflare" : "local")}</div>
+                    <div className="font-medium">{formatExposeMode(d.expose_mode)}</div>
+                    <div className="text-slate-500">
+                      {d.dns_provider || (d.expose_mode === "nginx_https" ? "nginx" : d.tls_verified ? "cloudflare" : "local")}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <Badge tone={statusTone(d.tunnel_route_status)}>{d.tunnel_route_status}</Badge>
@@ -167,8 +192,19 @@ export function DomainsView({
                           Set A record → {d.public_ip || "<public IP>"} (ports 80/443)
                         </span>
                       )
+                    ) : d.expose_mode === "nginx_https" ? (
+                      d.dns_provider === "godaddy" && d.public_ip ? (
+                        <span>GoDaddy A → {d.public_ip} (Host Nginx)</span>
+                      ) : d.public_ip ? (
+                        <span>Host Nginx (:80/:443) → A {d.public_ip}</span>
+                      ) : (
+                        <span>Host Nginx (:80/:443) → Caddy loopback</span>
+                      )
                     ) : (
                       d.cloudflare_record_id || "-"
+                    )}
+                    {d.last_error && (
+                      <div className="text-rose-500 mt-1 break-words">{d.last_error}</div>
                     )}
                   </td>
                   <td className="px-4 py-3 text-right">
@@ -488,10 +524,57 @@ export function MonitoringView({
   );
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function validateLinuxAbsPath(path: string, label: string, required: boolean): string | null {
+  const trimmed = path.trim();
+  if (!trimmed) {
+    return required ? `${label} is required when TLS mode is wildcard.` : null;
+  }
+  if (!trimmed.startsWith("/")) {
+    return `${label} must be an absolute path starting with '/'.`;
+  }
+  if (trimmed.includes("..")) {
+    return `${label} must not contain '..'.`;
+  }
+  return null;
+}
+
+function validateNginxSetupForm(fields: {
+  enabled: boolean;
+  tlsMode: string;
+  certbotEmail: string;
+  wildcardCertPath: string;
+  wildcardKeyPath: string;
+}): string[] {
+  const errs: string[] = [];
+  if (!["none", "certbot", "wildcard"].includes(fields.tlsMode)) {
+    errs.push("TLS mode must be none, certbot, or wildcard.");
+  }
+  if (fields.tlsMode === "certbot") {
+    const email = fields.certbotEmail.trim();
+    if (!email) {
+      if (fields.enabled) {
+        errs.push("Certbot email is required when TLS mode is Certbot.");
+      }
+    } else if (!EMAIL_RE.test(email)) {
+      errs.push("Enter a valid email address for Certbot (e.g. ops@example.com).");
+    }
+  } else if (fields.tlsMode === "wildcard") {
+    const certErr = validateLinuxAbsPath(fields.wildcardCertPath, "Wildcard certificate path", fields.enabled);
+    if (certErr) errs.push(certErr);
+    const keyErr = validateLinuxAbsPath(fields.wildcardKeyPath, "Wildcard private key path", fields.enabled);
+    if (keyErr) errs.push(keyErr);
+  }
+  return errs;
+}
+
 export function SettingsView({
   conn,
   tunnel,
   godaddy,
+  proxyStatus,
+  onProxyStatusChange,
   updateStatus,
   desktopBuild,
   webSession,
@@ -503,6 +586,8 @@ export function SettingsView({
   conn: ConnectionInfo | null;
   tunnel: TunnelStatusDTO | null;
   godaddy: GoDaddyStatusDTO | null;
+  proxyStatus?: ProxyStatusDTO | null;
+  onProxyStatusChange?: (st: ProxyStatusDTO) => void;
   updateStatus: UpdateStatusDTO | null;
   desktopBuild: DesktopBuildInfo | null;
   webSession?: WebSessionInfo | null;
@@ -523,6 +608,15 @@ export function SettingsView({
   const [gdKey, setGdKey] = useState("");
   const [gdSecret, setGdSecret] = useState("");
   const [gdPublicIP, setGdPublicIP] = useState(godaddy?.public_ip || godaddy?.detected_ip || "");
+
+  const [nginxEnabled, setNginxEnabled] = useState(Boolean(proxyStatus?.nginx?.enabled));
+  const [nginxTlsMode, setNginxTlsMode] = useState(proxyStatus?.nginx?.tls_mode || "none");
+  const [nginxCertbotEmail, setNginxCertbotEmail] = useState(proxyStatus?.nginx?.certbot_email || "");
+  const [nginxWildcardCert, setNginxWildcardCert] = useState("");
+  const [nginxWildcardKey, setNginxWildcardKey] = useState("");
+  const [nginxBusy, setNginxBusy] = useState<null | "check" | "save">(null);
+  const [nginxError, setNginxError] = useState<string | null>(null);
+
   const [updRepo, setUpdRepo] = useState(updateStatus?.policy?.repo || "Orbix-MX/Orbix-Ops");
   const [updMode, setUpdMode] = useState(updateStatus?.policy?.mode || "manual");
   const [updChannel, setUpdChannel] = useState(updateStatus?.policy?.channel || "stable");
@@ -539,6 +633,18 @@ export function SettingsView({
   }, [godaddy]);
 
   useEffect(() => {
+    if (proxyStatus?.nginx) {
+      setNginxEnabled(Boolean(proxyStatus.nginx.enabled));
+      setNginxTlsMode(proxyStatus.nginx.tls_mode || "none");
+      setNginxCertbotEmail(proxyStatus.nginx.certbot_email || "");
+    }
+  }, [
+    proxyStatus?.nginx?.enabled,
+    proxyStatus?.nginx?.tls_mode,
+    proxyStatus?.nginx?.certbot_email,
+  ]);
+
+  useEffect(() => {
     if (updateStatus?.policy) {
       setUpdRepo(updateStatus.policy.repo);
       setUpdMode(updateStatus.policy.mode);
@@ -547,14 +653,100 @@ export function SettingsView({
     }
   }, [updateStatus?.policy?.repo, updateStatus?.policy?.mode, updateStatus?.policy?.channel, updateStatus?.policy?.check_interval_sec]);
 
+  const nginx = proxyStatus?.nginx;
+  const nginxValidationErrors = validateNginxSetupForm({
+    enabled: nginxEnabled,
+    tlsMode: nginxTlsMode,
+    certbotEmail: nginxCertbotEmail,
+    wildcardCertPath: nginxWildcardCert,
+    wildcardKeyPath: nginxWildcardKey,
+  });
+
+  const handleRecheckNginx = async () => {
+    setNginxBusy("check");
+    setNginxError(null);
+    try {
+      const st = await getBridge().GetProxyStatus();
+      onProxyStatusChange?.(st);
+      if (!st.nginx.supported) {
+        notify("Host Nginx bridge is only supported on Linux.");
+      } else if (st.nginx.bridge_installed) {
+        notify(
+          `Nginx bridge detected (${st.nginx.nginx_version || "nginx ready"}${st.nginx.certbot_found ? ", certbot found" : ""}).`
+        );
+      } else {
+        notify("Nginx bridge is not installed yet.", "err");
+      }
+      onRefresh();
+    } catch (e) {
+      const msg = extractErrorMessage(e);
+      setNginxError(msg);
+      notify(msg, "err");
+    } finally {
+      setNginxBusy(null);
+    }
+  };
+
+  const handleSaveNginx = async () => {
+    setNginxError(null);
+    if (nginxValidationErrors.length > 0) {
+      setNginxError(nginxValidationErrors.join(" "));
+      return;
+    }
+
+    const isDisabling = !nginxEnabled;
+    const effectiveTlsMode =
+      isDisabling &&
+      ((nginxTlsMode === "wildcard" && (!nginxWildcardCert.trim() || !nginxWildcardKey.trim())) ||
+        (nginxTlsMode === "certbot" && !EMAIL_RE.test(nginxCertbotEmail.trim())))
+        ? "none"
+        : nginxTlsMode;
+
+    const req: NginxSetupRequest = {
+      enabled: nginxEnabled,
+      tls_mode: effectiveTlsMode,
+      ...(effectiveTlsMode === "certbot" ? { certbot_email: nginxCertbotEmail.trim() } : {}),
+      ...(effectiveTlsMode === "wildcard"
+        ? {
+            wildcard_cert_path: nginxWildcardCert.trim(),
+            wildcard_key_path: nginxWildcardKey.trim(),
+          }
+        : {}),
+    };
+
+    setNginxBusy("save");
+    try {
+      const updated = await getBridge().SetupNginx(req);
+      setNginxEnabled(Boolean(updated.enabled));
+      setNginxTlsMode(updated.tls_mode || "none");
+      setNginxCertbotEmail(updated.certbot_email || "");
+      setNginxWildcardKey("");
+      if (proxyStatus) {
+        onProxyStatusChange?.({ ...proxyStatus, nginx: updated });
+      }
+      notify(
+        updated.enabled
+          ? `Host Nginx bridge enabled (TLS: ${updated.tls_mode || "none"}).`
+          : "Host Nginx bridge disabled."
+      );
+      onRefresh();
+    } catch (e) {
+      const msg = extractErrorMessage(e);
+      setNginxError(msg);
+      notify(msg, "err");
+    } finally {
+      setNginxBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Server Settings</h1>
         <p className="text-sm text-slate-500">
           {webMode
-            ? "Manage your VPS Web Console session, self-updates, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing."
-            : "Configure local daemon connection, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing. Closing this desktop window never stops orbixd or deployed applications."}
+            ? "Manage your VPS Web Console session, self-updates, Host Nginx bridge, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing."
+            : "Configure local daemon connection, Host Nginx bridge, Cloudflare Tunnel, and GoDaddy / Direct HTTPS publishing. Closing this desktop window never stops orbixd or deployed applications."}
         </p>
       </div>
 
@@ -931,6 +1123,265 @@ export function SettingsView({
           </div>
         )}
       </Card>
+
+      <div id="proxy-nginx-settings">
+        <Card className="p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Network className="h-4 w-4 text-sky-500" /> Proxy › Host Nginx Bridge (VPS :80/:443)
+            </h2>
+            <Badge
+              tone={
+                !nginx
+                  ? "neutral"
+                  : !nginx.supported
+                  ? "neutral"
+                  : !nginx.bridge_installed
+                  ? "warn"
+                  : nginx.enabled
+                  ? "success"
+                  : "info"
+              }
+            >
+              {!nginx
+                ? "Status Unavailable"
+                : !nginx.supported
+                ? "Linux Only"
+                : !nginx.bridge_installed
+                ? "Bridge Not Installed"
+                : nginx.enabled
+                ? `Active (${nginx.tls_mode || "none"})`
+                : "Disabled"}
+            </Badge>
+          </div>
+
+          <p className="text-xs text-slate-500">
+            Expose applications through an existing host Nginx server on ports :80/:443 while keeping embedded Caddy on loopback for zero-downtime blue-green routing and SSE streaming.
+          </p>
+
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-900/60 border p-3 text-xs font-mono space-y-1">
+            <div>
+              Caddy Loopback: running={String(Boolean(proxyStatus?.caddy_running))} (
+              {proxyStatus?.caddy_proxy_addr || tunnel?.caddy_proxy_addr || "127.0.0.1:20180"}, routes=
+              {proxyStatus?.caddy_route_count ?? tunnel?.caddy_route_count ?? 0})
+            </div>
+            {nginx ? (
+              <>
+                <div>
+                  Nginx Bridge: supported={String(nginx.supported)} | installed={String(nginx.bridge_installed)} | enabled={String(nginx.enabled)}
+                  {nginx.reload_mode ? ` | reload_mode=${nginx.reload_mode}` : ""}
+                </div>
+                <div>
+                  Nginx: {nginx.nginx_version || "-"} | Certbot: {nginx.certbot_found ? "detected" : "not found"} | TLS Mode: {nginx.tls_mode || "none"}
+                </div>
+                <div>
+                  Managed Sites ({nginx.managed_sites?.length || 0}):{" "}
+                  {nginx.managed_sites && nginx.managed_sites.length > 0 ? nginx.managed_sites.join(", ") : "none"}
+                  {nginx.sites_dir ? ` | dir=${nginx.sites_dir}` : ""}
+                </div>
+                <div>
+                  Last Reload: {nginx.last_reload_at ? new Date(nginx.last_reload_at).toLocaleString() : "-"}
+                </div>
+                {nginx.last_error && (
+                  <div className="text-rose-500 break-words">Last Error: {nginx.last_error}</div>
+                )}
+              </>
+            ) : (
+              <div className="text-slate-500">Proxy status not loaded yet.</div>
+            )}
+          </div>
+
+          {!nginx ? (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                disabled={!conn?.connected || nginxBusy !== null}
+                onClick={handleRecheckNginx}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {nginxBusy === "check" ? "Checking..." : "Re-check Bridge"}
+              </Button>
+            </div>
+          ) : !nginx.supported ? (
+            <div className="rounded-lg border border-slate-300/60 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-900/50 p-3 text-xs text-slate-600 dark:text-slate-300">
+              Host Nginx bridge is only available on Linux hosts. Use Cloudflare Tunnel or Direct HTTPS on this platform.
+            </div>
+          ) : (
+            <>
+              {!nginx.bridge_installed && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2">
+                  <div className="font-medium text-amber-700 dark:text-amber-300">
+                    Nginx bridge is not installed yet. Run this one-time bootstrap script as root on the VPS:
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 font-mono text-[11px] bg-slate-950 text-slate-100 rounded px-2.5 py-1.5 overflow-x-auto">
+                      {nginx.bootstrap_hint || "sudo bash installers/linux/setup-nginx-bridge.sh"}
+                    </code>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const cmd = nginx.bootstrap_hint || "sudo bash installers/linux/setup-nginx-bridge.sh";
+                        navigator.clipboard?.writeText(cmd);
+                        notify("Bootstrap command copied to clipboard");
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" /> Copy
+                    </Button>
+                  </div>
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!conn?.connected || nginxBusy !== null}
+                      onClick={handleRecheckNginx}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      {nginxBusy === "check" ? "Checking..." : "Re-check Bridge"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <span>
+                  Reloading Nginx applies the entire server Nginx configuration. Orbix validates with{" "}
+                  <code className="font-mono">nginx -t</code> before reloading and never modifies your existing site files.
+                </span>
+              </div>
+
+              <div className="space-y-4 pt-1">
+                <label
+                  className={`flex items-center gap-2.5 text-sm font-medium ${
+                    !nginx.bridge_installed ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={nginxEnabled}
+                    disabled={!nginx.bridge_installed || nginxBusy !== null}
+                    onChange={(e) => {
+                      setNginxEnabled(e.target.checked);
+                      setNginxError(null);
+                    }}
+                  />
+                  <span>Enable External Nginx Bridge</span>
+                </label>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className={nginxTlsMode === "none" ? "md:col-span-2" : ""}>
+                    <Label>TLS Mode</Label>
+                    <Select
+                      value={nginxTlsMode}
+                      disabled={!nginx.bridge_installed || nginxBusy !== null}
+                      onChange={(e) => {
+                        setNginxTlsMode(e.target.value);
+                        setNginxError(null);
+                      }}
+                    >
+                      <option value="none">No TLS (HTTP only)</option>
+                      <option value="certbot">Certbot (Let's Encrypt HTTP-01)</option>
+                      <option value="wildcard">Existing wildcard certificate</option>
+                    </Select>
+                  </div>
+
+                  {nginxTlsMode === "certbot" && (
+                    <div>
+                      <Label>Certbot Email *</Label>
+                      <Input
+                        type="email"
+                        value={nginxCertbotEmail}
+                        disabled={!nginx.bridge_installed || nginxBusy !== null}
+                        onChange={(e) => {
+                          setNginxCertbotEmail(e.target.value);
+                          setNginxError(null);
+                        }}
+                        placeholder="ops@example.com"
+                      />
+                      {!nginx.certbot_found && (
+                        <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                          Certbot was not detected on this host. Install certbot before enabling Certbot TLS.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {nginxTlsMode === "wildcard" && (
+                    <>
+                      <div>
+                        <Label>Wildcard Certificate Path *</Label>
+                        <Input
+                          value={nginxWildcardCert}
+                          disabled={!nginx.bridge_installed || nginxBusy !== null}
+                          onChange={(e) => {
+                            setNginxWildcardCert(e.target.value);
+                            setNginxError(null);
+                          }}
+                          placeholder="/etc/letsencrypt/live/example.com/fullchain.pem"
+                        />
+                      </div>
+                      <div>
+                        <Label>Wildcard Private Key Path *</Label>
+                        <Input
+                          value={nginxWildcardKey}
+                          disabled={!nginx.bridge_installed || nginxBusy !== null}
+                          onChange={(e) => {
+                            setNginxWildcardKey(e.target.value);
+                            setNginxError(null);
+                          }}
+                          placeholder="/etc/letsencrypt/live/example.com/privkey.pem"
+                        />
+                      </div>
+                      <div className="md:col-span-2 text-xs text-slate-500">
+                        Paths must be absolute Linux paths without <code className="font-mono">..</code> inside allowed certificate directories. Private key paths are never echoed back by the API.
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {nginxValidationErrors.length > 0 && nginx.bridge_installed && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                    {nginxValidationErrors.map((err, idx) => (
+                      <div key={idx}>{err}</div>
+                    ))}
+                  </div>
+                )}
+
+                {nginxError && (
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs font-mono text-rose-600 dark:text-rose-300 break-words">
+                    {nginxError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    disabled={
+                      !conn?.connected ||
+                      !nginx.bridge_installed ||
+                      nginxBusy !== null ||
+                      nginxValidationErrors.length > 0
+                    }
+                    onClick={handleSaveNginx}
+                  >
+                    {nginxBusy === "save" ? "Verifying bridge..." : "Save Nginx Proxy Settings"}
+                  </Button>
+                  {nginx.bridge_installed && (
+                    <Button
+                      variant="secondary"
+                      disabled={!conn?.connected || nginxBusy !== null}
+                      onClick={handleRecheckNginx}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      {nginxBusy === "check" ? "Checking..." : "Re-check Bridge"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </Card>
+      </div>
 
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
