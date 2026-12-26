@@ -33,6 +33,45 @@ import {
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, Select, statusTone } from "../components/ui";
 
+const TERMINAL_DEPLOYMENT_STATUSES = ["succeeded", "failed", "cancelled", "rolled_back"];
+const ACTIVE_DEPLOYMENT_POLL_MS = 3000;
+const IDLE_DEPLOYMENT_POLL_MS = 10000;
+
+function isDeploymentActive(d: DeploymentDTO): boolean {
+  return !TERMINAL_DEPLOYMENT_STATUSES.includes(d.status);
+}
+
+// useDeploymentsPolling refreshes a deployment list in the background so status
+// changes (queued -> building -> succeeded/failed) and webhook-triggered deploys
+// show up without a manual reload. It polls faster while any deployment is active.
+function useDeploymentsPolling(
+  appName: string,
+  items: DeploymentDTO[],
+  setItems: (items: DeploymentDTO[]) => void,
+  limit: number
+) {
+  const hasActive = items.some(isDeploymentActive);
+  useEffect(() => {
+    if (!appName) return;
+    let cancelled = false;
+    const timer = setInterval(
+      async () => {
+        try {
+          const res = await getBridge().ListDeployments(appName, limit);
+          if (!cancelled) setItems(res.items || []);
+        } catch {
+          // transient errors are ignored; the next tick retries
+        }
+      },
+      hasActive ? ACTIVE_DEPLOYMENT_POLL_MS : IDLE_DEPLOYMENT_POLL_MS
+    );
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [appName, hasActive, limit]);
+}
+
 export function AppDetailView({
   app,
   onBack,
@@ -52,6 +91,7 @@ export function AppDetailView({
   const [tab, setTab] = useState<"overview" | "deployments" | "logs" | "env" | "domains" | "webhook">("overview");
   const [metrics, setMetrics] = useState<ProcessMetricsDTO | null>(null);
   const [deployments, setDeployments] = useState<DeploymentDTO[]>([]);
+  useDeploymentsPolling(app.name, deployments, setDeployments, 25);
   const [envVars, setEnvVars] = useState<EnvVarDTO[]>([]);
   const [domains, setDomains] = useState<DomainDTO[]>([]);
   const [webhook, setWebhook] = useState<WebhookStatusResponse | null>(null);
@@ -643,6 +683,7 @@ export function DeploymentsView({
   const [selected, setSelected] = useState(apps[0]?.name || "");
   const [items, setItems] = useState<DeploymentDTO[]>([]);
   const [busy, setBusy] = useState(false);
+  useDeploymentsPolling(selected, items, setItems, 30);
 
   const load = async (appName: string) => {
     if (!appName) return;
@@ -758,7 +799,7 @@ export function DeploymentsView({
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs">{d.assigned_port || "-"}</td>
                 <td className="px-4 py-2.5 text-right">
-                  {!["succeeded", "failed", "cancelled", "rolled_back"].includes(d.status) && (
+                  {isDeploymentActive(d) && (
                     <Button
                       size="sm"
                       variant="danger"

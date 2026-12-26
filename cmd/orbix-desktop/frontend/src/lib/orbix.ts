@@ -642,7 +642,7 @@ const webBridge: WailsDesktopApp = {
     }
     const url = `/api/v1/apps/${enc(idOrName)}/logs?tail=${tail}&follow=true`;
     const es = new EventSource(url, { withCredentials: true });
-    es.onmessage = (ev) => {
+    const handle = (ev: MessageEvent<string>) => {
       try {
         const entry = JSON.parse(ev.data) as LogEntryDTO;
         webLogListeners.forEach((cb) => cb(entry));
@@ -650,6 +650,11 @@ const webBridge: WailsDesktopApp = {
         // ignore keepalive / non-JSON chunks
       }
     };
+    // orbixd emits named SSE events ("event: log"); onmessage only receives
+    // unnamed events, so the named listener is required. onmessage stays as a
+    // fallback for unnamed events.
+    es.addEventListener("log", handle);
+    es.onmessage = handle;
     webLogSource = es;
   },
   async StopLogStream(): Promise<void> {

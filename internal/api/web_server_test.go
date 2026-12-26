@@ -24,6 +24,12 @@ import (
 
 func setupTestWebServer(t *testing.T, allowedHosts []string, nowFn func() time.Time) (*api.WebServer, string) {
 	t.Helper()
+	webSrv, password, _ := setupTestWebServerWithLogs(t, allowedHosts, nowFn)
+	return webSrv, password
+}
+
+func setupTestWebServerWithLogs(t *testing.T, allowedHosts []string, nowFn func() time.Time) (*api.WebServer, string, *logs.Manager) {
+	t.Helper()
 	ctx := context.Background()
 	tmpDir := t.TempDir()
 	db, err := sqlite.Open(ctx, filepath.Join(tmpDir, "orbix.db"))
@@ -68,7 +74,80 @@ func setupTestWebServer(t *testing.T, allowedHosts []string, nowFn func() time.T
 		Logger:        logger,
 		Now:           nowFn,
 	})
-	return webSrv, password
+	return webSrv, password, logMgr
+}
+
+// TestWebServerLogStreamSSE guards the SSE contract the browser panel relies on:
+// entries arrive as named "log" events (the web client must listen for that
+// event name, not only onmessage) and proxies are told not to buffer.
+func TestWebServerLogStreamSSE(t *testing.T) {
+	t.Parallel()
+
+	webSrv, password, logMgr := setupTestWebServerWithLogs(t, []string{"panel.example.com"}, time.Now)
+	handler := webSrv.Handler()
+
+	loginPayload, _ := json.Marshal(map[string]string{"username": "admin", "password": password})
+	req := httptest.NewRequest(http.MethodPost, "http://panel.example.com/api/web/auth/login", bytes.NewReader(loginPayload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", rec.Code, rec.Body.String())
+	}
+	sessionCookie := rec.Result().Cookies()[0]
+	var sess struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sess); err != nil {
+		t.Fatalf("decode login: %v", err)
+	}
+
+	createBody := `{"name":"sse-demo","repo_url":"https://github.com/example/demo","is_draft":true}`
+	req = httptest.NewRequest(http.MethodPost, "http://panel.example.com/api/v1/apps", bytes.NewBufferString(createBody))
+	req.AddCookie(sessionCookie)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Orbix-CSRF", sess.CSRFToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create app failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var app struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &app); err != nil || app.ID == "" {
+		t.Fatalf("decode app: %v (%s)", err, rec.Body.String())
+	}
+
+	logMgr.Append(app.ID, "stdout", "history-line", "")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	req = httptest.NewRequest(http.MethodGet, "http://panel.example.com/api/v1/apps/sse-demo/logs?tail=10&follow=true", nil).WithContext(ctx)
+	req.AddCookie(sessionCookie)
+	rec = httptest.NewRecorder()
+
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		logMgr.Append(app.ID, "stderr", "live-line", "")
+	}()
+	handler.ServeHTTP(rec, req) // returns when ctx expires
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for SSE stream, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("expected text/event-stream, got %q", ct)
+	}
+	if rec.Header().Get("X-Accel-Buffering") != "no" {
+		t.Fatal("expected X-Accel-Buffering: no on SSE stream")
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"event: log\ndata: ", "history-line", "live-line"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("SSE body missing %q:\n%s", want, body)
+		}
+	}
 }
 
 func TestWebServerAuthCSRFRateLimitAndSPA(t *testing.T) {
