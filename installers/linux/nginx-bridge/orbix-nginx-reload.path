@@ -1,0 +1,21 @@
+[Unit]
+Description=Orbix Deploy Nginx Reload Path Watcher
+Documentation=https://github.com/orbix-deploy/orbix-deploy
+After=nginx.service
+
+[Path]
+# Directive choice (verified against systemd.path(5) and systemd src/core/path.c):
+# orbixd writes the trigger atomically (.reload-request.tmp -> fsync -> rename).
+# Both PathChanged= and PathModified= include IN_MOVED_TO (along with IN_CREATE,
+# IN_DELETE, IN_ATTRIB, and IN_CLOSE_WRITE) in systemd's flags_table and watch
+# the parent directory, so both detect an atomic rename() replacing the target
+# file and re-arm the watch on the new inode.
+# PathChanged= is used instead of PathModified= because it omits IN_MODIFY: it
+# does not fire mid-write if anything ever writes in place before closing, while
+# reliably activating on atomic rename() (IN_MOVED_TO) and close (IN_CLOSE_WRITE).
+PathChanged=/var/lib/orbix/nginx/.reload-request
+Unit=orbix-nginx-reload.service
+MakeDirectory=no
+
+[Install]
+WantedBy=multi-user.target

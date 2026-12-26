@@ -1,0 +1,30 @@
+[Unit]
+Description=Orbix Deploy Privileged Nginx Validation, Certbot & Reload Helper
+Documentation=https://github.com/orbix-deploy/orbix-deploy
+After=nginx.service
+# Allow bursts when multiple domains are provisioned or reconciled (e.g., two-step
+# Certbot apply per domain) without hitting systemd's default 5 starts / 10s limit.
+StartLimitIntervalSec=10s
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/orbix-nginx-reload /var/lib/orbix/nginx/.reload-request /var/lib/orbix/nginx/.reload-status.json
+# Must exceed orbixd's 180s apply+certbot timeout so Certbot is not killed prematurely.
+TimeoutStartSec=200
+
+# Hardening that preserves `nginx -t/-T`, `systemctl reload nginx`, atomic publishing
+# into `/etc/nginx/orbix-sites`, and `certbot --webroot` (including first-time creation
+# of /etc/letsencrypt and /var/log/letsencrypt).
+# UMask stays default (0022) so ACME HTTP-01 challenge files created by certbot remain
+# readable by the Nginx worker user; the helper explicitly sets 0640 root:orbix on status.
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
