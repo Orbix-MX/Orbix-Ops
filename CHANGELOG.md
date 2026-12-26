@@ -7,6 +7,28 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ---
 
+## [v0.4.0-beta.2] - 2026-12-26
+
+> Pre-release de correcciones del puente Nginx. Sigue sin validarse de punta a punta en un VPS Ubuntu real.
+
+### Fixed
+- **Falso conflicto al exponer un dominio con `nginx_https`**: el helper `orbix-nginx-reload` rechazaba cualquier aviso `conflicting server name` de `nginx -t`, aunque el nombre duplicado fuera de sitios propios del servidor y Orbix no participara (por ejemplo, otro vhost declarado dos veces en `:80`). El dominio quedaba en `error` sin motivo. Ahora solo bloquea la recarga si el aviso nombra un hostname gestionado por Orbix; los conflictos ajenos se dejan como están, igual que hace Nginx.
+- **El auto-update no dejaba el instalador del puente Nginx**: tras actualizar, el directorio de staging solo contenía binarios e `install.sh`, así que reinstalar el helper requería bajar el tarball a mano. Ahora se dejan `setup-nginx-bridge.sh`, `orbix-nginx-reload` y sus unidades `.path`/`.service` en `/var/lib/orbix/updates/staged/<versión>/`; nunca se aplican solos ni cuentan como binarios. `setup-nginx-bridge.sh` los busca junto a sí cuando falta la carpeta `nginx-bridge/`.
+
+### Docs
+- `docs/guides/UBUNTU.md`: verificar el tarball con `SHA256SUMS.txt` antes del bootstrap, y ubicación de los archivos del puente dejados por el auto-update (con su nota de confianza).
+
+### Impacto
+- `orbixd`: el updater acepta los archivos del puente en el staging.
+- Helper root `orbix-nginx-reload`: **requiere reinstalarse** (`sudo bash setup-nginx-bridge.sh`) para recibir la corrección; el auto-update no reemplaza el helper.
+- `orbix` CLI y `orbix-desktop`: sin cambios.
+- SQLite: sin migraciones nuevas.
+
+### Notas de actualización
+- Si vienes de `v0.4.0-beta.1`, el auto-update a esta versión todavía lo hace el updater anterior, que no deja los archivos del puente. Para reinstalar el helper usa el tarball de Linux de esta release (verificado con `SHA256SUMS.txt`). A partir de esta versión, las siguientes actualizaciones sí los dejarán en el staging.
+
+---
+
 ## [v0.4.0-beta.1] - 2026-12-26
 
 > Pre-release: el puente Nginx está verificado con pruebas unitarias e integración en Windows, pero **todavía no en un VPS Ubuntu real**. Úsalo primero en un servidor de pruebas.
