@@ -21,6 +21,7 @@ import {
   DesktopBuildInfo,
   DomainDTO,
   GoDaddyStatusDTO,
+  ProxyStatusDTO,
   RuntimeInfoDTO,
   SystemInfoResponse,
   TunnelStatusDTO,
@@ -64,6 +65,7 @@ export default function App() {
   const [domains, setDomains] = useState<DomainDTO[]>([]);
   const [tunnel, setTunnel] = useState<TunnelStatusDTO | null>(null);
   const [godaddy, setGodaddy] = useState<GoDaddyStatusDTO | null>(null);
+  const [proxyStatus, setProxyStatus] = useState<ProxyStatusDTO | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeInfoDTO[]>([]);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusDTO | null>(null);
   const [desktopBuild, setDesktopBuild] = useState<DesktopBuildInfo | null>(null);
@@ -89,12 +91,13 @@ export default function App() {
       setConn(c);
       if (!c.connected) return;
 
-      const [sys, appRes, domRes, tun, gd, rts, upd, deskBuild] = await Promise.all([
+      const [sys, appRes, domRes, tun, gd, proxy, rts, upd, deskBuild] = await Promise.all([
         api.GetSystemInfo(),
         api.ListApps(),
         api.ListDomains(""),
         api.GetTunnelStatus(),
         api.GetGoDaddyStatus().catch(() => null),
+        api.GetProxyStatus().catch(() => null),
         api.ListRuntimes(),
         api.GetUpdateStatus().catch(() => null),
         api.GetDesktopBuildInfo().catch(() => null),
@@ -104,6 +107,7 @@ export default function App() {
       setDomains(domRes.items || []);
       setTunnel(tun);
       setGodaddy(gd);
+      setProxyStatus(proxy);
       setRuntimes(rts.items || []);
       setUpdateStatus(upd);
       setDesktopBuild(deskBuild);
@@ -146,6 +150,15 @@ export default function App() {
 
     return unsub;
   }, [webMode]);
+
+  const openSettings = () => setScreen("settings");
+
+  const openProxySettings = () => {
+    setScreen("settings");
+    setTimeout(() => {
+      document.getElementById("proxy-nginx-settings")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
 
   const handleWebLogout = async () => {
     await logoutWeb();
@@ -377,6 +390,7 @@ export default function App() {
             apps={apps}
             domains={domains}
             tunnel={tunnel}
+            proxyStatus={proxyStatus}
             onSelectApp={(a) => {
               setSelectedApp(a);
               setScreen("app-detail");
@@ -412,6 +426,11 @@ export default function App() {
         {screen === "wizard" && (
           <NewAppWizardView
             editingApp={editingDraft}
+            domains={domains}
+            proxyStatus={proxyStatus}
+            tunnel={tunnel}
+            onOpenProxySettings={openProxySettings}
+            onOpenSettings={openSettings}
             onCreated={(created) => {
               setEditingDraft(null);
               refreshAll();
@@ -429,6 +448,10 @@ export default function App() {
         {screen === "app-detail" && selectedApp && (
           <AppDetailView
             app={selectedApp}
+            proxyStatus={proxyStatus}
+            tunnel={tunnel}
+            onOpenProxySettings={openProxySettings}
+            onOpenSettings={openSettings}
             onBack={() => setScreen("apps")}
             onEditDraft={(a) => {
               setEditingDraft(a);
@@ -442,7 +465,16 @@ export default function App() {
         {screen === "deployments" && <DeploymentsView apps={apps} notify={notify} />}
         {screen === "logs" && <LogsView apps={apps} notify={notify} />}
         {screen === "domains" && (
-          <DomainsView apps={apps} domains={domains} onRefresh={refreshAll} notify={notify} />
+          <DomainsView
+            apps={apps}
+            domains={domains}
+            proxyStatus={proxyStatus}
+            tunnel={tunnel}
+            onOpenProxySettings={openProxySettings}
+            onOpenSettings={openSettings}
+            onRefresh={refreshAll}
+            notify={notify}
+          />
         )}
         {screen === "env" && <EnvSecretsView apps={apps} notify={notify} />}
         {screen === "runtimes" && <RuntimesView runtimes={runtimes} onRefresh={refreshAll} />}
@@ -454,6 +486,8 @@ export default function App() {
             conn={conn}
             tunnel={tunnel}
             godaddy={godaddy}
+            proxyStatus={proxyStatus}
+            onProxyStatusChange={setProxyStatus}
             updateStatus={updateStatus}
             desktopBuild={desktopBuild}
             webSession={webSession}

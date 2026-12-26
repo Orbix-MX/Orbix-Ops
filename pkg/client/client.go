@@ -309,6 +309,20 @@ func (c *Client) GoDaddyStatus(ctx context.Context) (contracts.GoDaddyStatusDTO,
 	return out, err
 }
 
+// ProxyStatus returns the combined Caddy edge + Nginx bridge status.
+func (c *Client) ProxyStatus(ctx context.Context) (contracts.ProxyStatusDTO, error) {
+	var out contracts.ProxyStatusDTO
+	err := c.doJSON(ctx, c.httpClient, http.MethodGet, "/api/v1/proxy/status", nil, &out)
+	return out, err
+}
+
+// SetupNginx enables/disables and configures the Linux Nginx bridge.
+func (c *Client) SetupNginx(ctx context.Context, req contracts.NginxSetupRequest) (contracts.NginxStatusDTO, error) {
+	var out contracts.NginxStatusDTO
+	err := c.doJSON(ctx, c.httpClient, http.MethodPost, "/api/v1/proxy/nginx/setup", req, &out)
+	return out, err
+}
+
 func (c *Client) Rollback(ctx context.Context, idOrName, targetDeploymentID string) (contracts.DeploymentDTO, error) {
 	var out contracts.DeploymentDTO
 	err := c.doJSON(ctx, c.streamClient, http.MethodPost, "/api/v1/apps/"+url.PathEscape(idOrName)+"/rollback", contracts.RollbackRequest{

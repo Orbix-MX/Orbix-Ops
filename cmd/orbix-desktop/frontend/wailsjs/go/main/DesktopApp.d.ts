@@ -31,6 +31,8 @@ export function GetGoDaddyStatus():Promise<contracts.GoDaddyStatusDTO>;
 
 export function GetHealth():Promise<contracts.HealthResponse>;
 
+export function GetProxyStatus():Promise<contracts.ProxyStatusDTO>;
+
 export function GetSystemInfo():Promise<contracts.SystemInfoResponse>;
 
 export function GetTunnelStatus():Promise<contracts.TunnelStatusDTO>;
@@ -60,6 +62,8 @@ export function SetAppGitToken(arg1:string,arg2:string):Promise<contracts.GitTok
 export function SetEnv(arg1:string,arg2:contracts.SetEnvVarRequest):Promise<contracts.EnvVarDTO>;
 
 export function SetupGoDaddy(arg1:contracts.GoDaddySetupRequest):Promise<contracts.GoDaddyStatusDTO>;
+
+export function SetupNginx(arg1:contracts.NginxSetupRequest):Promise<contracts.NginxStatusDTO>;
 
 export function SetupTunnel(arg1:contracts.TunnelSetupRequest):Promise<contracts.TunnelStatusDTO>;
 

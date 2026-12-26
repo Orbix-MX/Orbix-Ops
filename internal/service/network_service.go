@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -76,16 +77,22 @@ type GoDaddyStatusView struct {
 }
 
 type NetworkService struct {
-	apps      *ApplicationService
-	envSvc    *EnvService
-	repo      DomainRepository
-	procMgr   *process.Manager
-	caddyMgr  *caddy.Manager
-	tunnelMgr *tunnel.Manager
-	cfFactory func(apiToken string) *cloudflare.Client
-	gdFactory func(apiKey, apiSecret string) *godaddy.Client
-	audit     AuditRecorder
-	logger    *slog.Logger
+	nginxMgr             NginxManager
+	nginxAllowedCertDirs []string
+	goos                 string
+	nginxMu              sync.Mutex
+	nginxProbe           core.NginxProbeResult
+	nginxProbeMu         sync.RWMutex
+	apps                 *ApplicationService
+	envSvc               *EnvService
+	repo                 DomainRepository
+	procMgr              *process.Manager
+	caddyMgr             *caddy.Manager
+	tunnelMgr            *tunnel.Manager
+	cfFactory            func(apiToken string) *cloudflare.Client
+	gdFactory            func(apiKey, apiSecret string) *godaddy.Client
+	audit                AuditRecorder
+	logger               *slog.Logger
 
 	mu            sync.Mutex
 	extraRoutes   []caddy.Route // Reserved for Phase 4 webhook ingress route
@@ -93,19 +100,25 @@ type NetworkService struct {
 }
 
 type NetworkServiceConfig struct {
-	Apps          *ApplicationService
-	EnvService    *EnvService
-	Repo          DomainRepository
-	ProcManager   *process.Manager
-	CaddyManager  *caddy.Manager
-	TunnelManager *tunnel.Manager
-	CFFactory     func(apiToken string) *cloudflare.Client
-	GDFactory     func(apiKey, apiSecret string) *godaddy.Client
-	Audit         AuditRecorder
-	Logger        *slog.Logger
+	Nginx                NginxManager
+	NginxAllowedCertDirs []string
+	GOOS                 string
+	Apps                 *ApplicationService
+	EnvService           *EnvService
+	Repo                 DomainRepository
+	ProcManager          *process.Manager
+	CaddyManager         *caddy.Manager
+	TunnelManager        *tunnel.Manager
+	CFFactory            func(apiToken string) *cloudflare.Client
+	GDFactory            func(apiKey, apiSecret string) *godaddy.Client
+	Audit                AuditRecorder
+	Logger               *slog.Logger
 }
 
 func NewNetworkService(cfg NetworkServiceConfig) *NetworkService {
+	if cfg.GOOS == "" {
+		cfg.GOOS = runtime.GOOS
+	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -119,17 +132,20 @@ func NewNetworkService(cfg NetworkServiceConfig) *NetworkService {
 		gdFactory = godaddy.NewClient
 	}
 	return &NetworkService{
-		apps:          cfg.Apps,
-		envSvc:        cfg.EnvService,
-		repo:          cfg.Repo,
-		procMgr:       cfg.ProcManager,
-		caddyMgr:      cfg.CaddyManager,
-		tunnelMgr:     cfg.TunnelManager,
-		cfFactory:     cfFactory,
-		gdFactory:     gdFactory,
-		audit:         cfg.Audit,
-		logger:        logger,
-		overridePorts: make(map[string]int),
+		nginxMgr:             cfg.Nginx,
+		nginxAllowedCertDirs: append([]string(nil), cfg.NginxAllowedCertDirs...),
+		goos:                 cfg.GOOS,
+		apps:                 cfg.Apps,
+		envSvc:               cfg.EnvService,
+		repo:                 cfg.Repo,
+		procMgr:              cfg.ProcManager,
+		caddyMgr:             cfg.CaddyManager,
+		tunnelMgr:            cfg.TunnelManager,
+		cfFactory:            cfFactory,
+		gdFactory:            gdFactory,
+		audit:                cfg.Audit,
+		logger:               logger,
+		overridePorts:        make(map[string]int),
 	}
 }
 
@@ -363,13 +379,18 @@ func (s *NetworkService) AddDomain(ctx context.Context, actor, appIDOrName, rawH
 }
 
 func (s *NetworkService) AddDomainWithMode(ctx context.Context, actor, appIDOrName, rawHostname string, mode core.ExposeMode) (core.DomainBinding, error) {
+	s.nginxMu.Lock()
+	defer s.nginxMu.Unlock()
 	if mode == "" {
 		mode = core.ExposeCloudflareTunnel
 	}
 	switch mode {
-	case core.ExposeCloudflareTunnel, core.ExposeDirectHTTPS, core.ExposeLocalOnly:
+	case core.ExposeCloudflareTunnel, core.ExposeDirectHTTPS, core.ExposeLocalOnly, core.ExposeNginxHTTPS:
 	default:
-		return core.DomainBinding{}, core.NewValidationError("expose_mode", "must be one of: cloudflare_tunnel, direct_https, local_only")
+		return core.DomainBinding{}, core.NewValidationError("expose_mode", "must be one of: cloudflare_tunnel, direct_https, nginx_https, local_only")
+	}
+	if mode == core.ExposeNginxHTTPS && (s.nginxMgr == nil || !s.loadNginxSettings(ctx).Enabled) {
+		return core.DomainBinding{}, fmt.Errorf("%w: nginx integration is not enabled — run the Linux bridge setup once, then enable it in Settings › Proxy or with 'orbix proxy nginx configure --enable'", core.ErrConflict)
 	}
 
 	hostname, err := core.NormalizeAndValidateHostname(rawHostname)
@@ -445,9 +466,10 @@ func (s *NetworkService) AddDomainWithMode(ctx context.Context, actor, appIDOrNa
 			return core.DomainBinding{}, fmt.Errorf("update cloudflare tunnel ingress: %w", err)
 		}
 
-	case core.ExposeDirectHTTPS:
+	case core.ExposeDirectHTTPS, core.ExposeNginxHTTPS:
+		gdKey, gdSec := s.goDaddyCredentials(ctx)
 		publicIP, _ := s.repo.GetSystemSetting(ctx, settingDirectPublicIP)
-		if publicIP == "" {
+		if publicIP == "" && (mode == core.ExposeDirectHTTPS || (gdKey != "" && gdSec != "")) {
 			if detected, derr := godaddy.DetectPublicIP(ctx); derr == nil {
 				publicIP = detected
 			}
@@ -455,8 +477,6 @@ func (s *NetworkService) AddDomainWithMode(ctx context.Context, actor, appIDOrNa
 		created.PublicIP = publicIP
 		created.DNSProvider = "manual"
 
-		gdKey, _ := s.envSvc.GetSystemSecret(ctx, secretGoDaddyKey)
-		gdSec, _ := s.envSvc.GetSystemSecret(ctx, secretGoDaddySecret)
 		if gdKey != "" && gdSec != "" && publicIP != "" {
 			gd := s.gdFactory(gdKey, gdSec)
 			rootDomain, recordName, err := gd.ResolveDomainSplit(ctx, hostname)
@@ -469,12 +489,27 @@ func (s *NetworkService) AddDomainWithMode(ctx context.Context, actor, appIDOrNa
 				return core.DomainBinding{}, err
 			}
 			created.DNSProvider = "godaddy"
-			created.CloudflareZoneID = rootDomain     // Stores GoDaddy root domain for safe managed cleanup
-			created.CloudflareRecordID = recordName   // Stores GoDaddy relative record name for safe cleanup
+			created.CloudflareZoneID = rootDomain   // Stores GoDaddy root domain for safe managed cleanup
+			created.CloudflareRecordID = recordName // Stores GoDaddy relative record name for safe cleanup
 		}
 
 		created.TunnelRouteStatus = core.TunnelRouteActive
 		created.TLSVerified = true
+		if mode == core.ExposeNginxHTTPS {
+			settings := s.loadNginxSettings(ctx)
+			created.TLSVerified = settings.TLSMode != core.NginxTLSNone
+			if siteErr := s.nginxMgr.EnsureSite(ctx, hostname, settings); siteErr != nil {
+				if errors.Is(siteErr, core.ErrNginxSiteConflict) {
+					// The existing Nginx site may depend on this server's A record.
+					// EnsureARecord is idempotent; never delete DNS on a collision.
+					cleanupErr := s.repo.DeleteApplicationDomainByHostname(ctx, hostname)
+					return core.DomainBinding{}, errors.Join(siteErr, cleanupErr)
+				}
+				created.TunnelRouteStatus = core.TunnelRouteError
+				created.TLSVerified = false
+				created.LastError = siteErr.Error()
+			}
+		}
 		created.UpdatedAt = time.Now().UTC()
 		created, err = s.repo.UpdateApplicationDomain(ctx, created)
 		if err != nil {
@@ -486,7 +521,14 @@ func (s *NetworkService) AddDomainWithMode(ctx context.Context, actor, appIDOrNa
 	if s.caddyMgr != nil {
 		if err := s.SyncCaddyRoutes(ctx); err != nil {
 			s.logger.Warn("domain registered but caddy sync returned error", slog.String("hostname", hostname), slog.String("error", err.Error()))
-			created.LastError = err.Error()
+			if created.LastError != "" {
+				created.LastError += "; " + err.Error()
+			} else {
+				created.LastError = err.Error()
+			}
+			if mode == core.ExposeNginxHTTPS {
+				created.TunnelRouteStatus = core.TunnelRouteError
+			}
 			created, _ = s.repo.UpdateApplicationDomain(ctx, created)
 		}
 	}
@@ -512,6 +554,8 @@ func (s *NetworkService) ListDomains(ctx context.Context, appIDOrName string) ([
 }
 
 func (s *NetworkService) RemoveDomain(ctx context.Context, actor, rawHostname string) error {
+	s.nginxMu.Lock()
+	defer s.nginxMu.Unlock()
 	hostname, err := core.NormalizeAndValidateHostname(rawHostname)
 	if err != nil {
 		return err
@@ -521,6 +565,14 @@ func (s *NetworkService) RemoveDomain(ctx context.Context, actor, rawHostname st
 		return err
 	}
 
+	if binding.ExposeMode == core.ExposeNginxHTTPS {
+		if s.nginxMgr == nil {
+			return fmt.Errorf("%w: nginx bridge unavailable; restore the bridge before removing %s", core.ErrConflict, hostname)
+		}
+		if err := s.nginxMgr.RemoveSite(ctx, hostname); err != nil {
+			return err
+		}
+	}
 	// Delete ONLY the Orbix-managed external DNS record (Cloudflare CNAME or GoDaddy A record).
 	if binding.DNSProvider == "godaddy" && binding.CloudflareZoneID != "" && binding.CloudflareRecordID != "" {
 		gdKey, _ := s.envSvc.GetSystemSecret(ctx, secretGoDaddyKey)

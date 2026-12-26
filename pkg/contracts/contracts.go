@@ -253,6 +253,42 @@ type GoDaddyStatusDTO struct {
 	DetectedIP    string `json:"detected_ip,omitempty"`
 }
 
+// NginxSetupRequest enables/disables and configures the Linux Nginx bridge
+// (POST /api/v1/proxy/nginx/setup). Installer-owned paths (sites dir, trigger
+// and status files, reload mode) are intentionally not accepted here.
+type NginxSetupRequest struct {
+	Enabled          bool   `json:"enabled"`
+	TLSMode          string `json:"tls_mode"` // none | certbot | wildcard
+	CertbotEmail     string `json:"certbot_email,omitempty"`
+	WildcardCertPath string `json:"wildcard_cert_path,omitempty"`
+	WildcardKeyPath  string `json:"wildcard_key_path,omitempty"`
+}
+
+// NginxStatusDTO reports the Nginx bridge state. Key paths are never echoed.
+type NginxStatusDTO struct {
+	Supported       bool     `json:"supported"` // false on non-Linux hosts
+	Enabled         bool     `json:"enabled"`
+	BridgeInstalled bool     `json:"bridge_installed"`
+	ReloadMode      string   `json:"reload_mode,omitempty"`
+	SitesDir        string   `json:"sites_dir,omitempty"`
+	TLSMode         string   `json:"tls_mode"`
+	CertbotEmail    string   `json:"certbot_email,omitempty"`
+	CertbotFound    bool     `json:"certbot_found"`
+	NginxVersion    string   `json:"nginx_version,omitempty"`
+	ManagedSites    []string `json:"managed_sites"`
+	LastReloadAt    string   `json:"last_reload_at,omitempty"` // RFC3339
+	LastError       string   `json:"last_error,omitempty"`
+	BootstrapHint   string   `json:"bootstrap_hint,omitempty"` // exact command to run when bridge is missing
+}
+
+// ProxyStatusDTO combines the embedded Caddy edge and the Nginx bridge (GET /api/v1/proxy/status).
+type ProxyStatusDTO struct {
+	CaddyRunning    bool           `json:"caddy_running"`
+	CaddyProxyAddr  string         `json:"caddy_proxy_addr,omitempty"`
+	CaddyRouteCount int            `json:"caddy_route_count"`
+	Nginx           NginxStatusDTO `json:"nginx"`
+}
+
 type TunnelSetupRequest struct {
 	AccountID  string `json:"account_id"`
 	APIToken   string `json:"api_token"`

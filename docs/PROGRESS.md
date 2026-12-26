@@ -1,5 +1,14 @@
 # Verifiable Progress Log — Orbix Deploy
 
+## 2026-12-25 — Existing VPS Nginx as public edge (`nginx_https`) — implemented, pending VPS verification
+- Plan: `docs/plans/nginx-proxy.md`; bridge contract: `docs/architecture/nginx-bridge-protocol.md`.
+- New expose mode `nginx_https`: host Nginx terminates `:80`/`:443` + TLS and proxies to the embedded Caddy edge (`127.0.0.1:20180`); blue-green deploys never reload Nginx. No SQLite migration (runtime settings in `system_settings`; installer paths in `config.json` → `nginx`).
+- `internal/adapter/proxy/nginx`: canonical vhost renderer (no `default_server`/catch-all/socket options), atomic writes with rollback, `systemd_path`/`sudo`/`direct` helper transports, certbot two-phase flow, reconcile, non-blocking status.
+- `internal/service` + `internal/api`: `POST /api/v1/proxy/nginx/setup` (probe before persisting, disable blocked by active domains, async reconcile on TLS change), `GET /api/v1/proxy/status`, collision → `409` without persisting the domain; `orbixd` reconciles managed vhosts on boot. CLI: `orbix proxy status`, `orbix proxy nginx configure`.
+- `installers/linux/setup-nginx-bridge.sh` + root helper `orbix-nginx-reload` (python3 stdlib) + `.path`/`.service` units; `uninstall.sh` removes the bridge without deleting vhosts or certificates.
+- Web/Desktop: Settings › Proxy card (activation, TLS mode, bridge state), `External Nginx` expose mode, fix of `domainExposeMode` hydration when editing an app.
+- Verified on Windows dev machine with unit/integration tests (fake helper transport, Python helper with fake `nginx`/`systemctl`/`certbot`). **Not yet verified on a real Ubuntu VPS** (plan verification steps 1b and 2–9, including no-regression `curl` checks of existing sites).
+
 ## 2026-12-21 — Node.js and npm
 - Added Node.js detection, npm installation and build, supervised launch, runtime diagnostics, wizard and CLI support. Migration 0008 replaces the runtime column without dropping the parent table.
 - Windows integration test `TestNodeDeployE2E` exercises explicit local and automatic Git deployments, HTTP checks, rollback and a failed build. Linux execution remains unverified.

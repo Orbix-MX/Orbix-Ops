@@ -20,6 +20,7 @@ func attachPhase3Commands(root *cobra.Command, opts *cliOptions) {
 		newDomainsCmd(opts),
 		newTunnelCmd(opts),
 		newDNSCmd(opts),
+		newProxyCmd(opts),
 	)
 }
 
@@ -83,7 +84,7 @@ func newDomainsCmd(opts *cliOptions) *cobra.Command {
 			return nil
 		},
 	}
-	addCmd.Flags().StringVar(&exposeMode, "mode", "", "Exposure mode: cloudflare_tunnel (default), direct_https (GoDaddy/external DNS + Caddy Let's Encrypt :80/:443), or local_only")
+	addCmd.Flags().StringVar(&exposeMode, "mode", "", "Exposure mode: cloudflare_tunnel (default), direct_https (Caddy TLS), nginx_https (server Nginx bridge), or local_only")
 	addCmd.Flags().BoolVar(&localOnly, "local-only", false, "Shortcut for --mode local_only (local Caddy reverse proxy only)")
 
 	var appFilter string

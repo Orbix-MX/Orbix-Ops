@@ -175,6 +175,37 @@ export interface GoDaddyStatusDTO {
   detected_ip?: string;
 }
 
+export interface NginxSetupRequest {
+  enabled: boolean;
+  tls_mode: "none" | "certbot" | "wildcard" | string;
+  certbot_email?: string;
+  wildcard_cert_path?: string;
+  wildcard_key_path?: string;
+}
+
+export interface NginxStatusDTO {
+  supported: boolean;
+  enabled: boolean;
+  bridge_installed: boolean;
+  reload_mode?: string;
+  sites_dir?: string;
+  tls_mode: string;
+  certbot_email?: string;
+  certbot_found: boolean;
+  nginx_version?: string;
+  managed_sites: string[];
+  last_reload_at?: string;
+  last_error?: string;
+  bootstrap_hint?: string;
+}
+
+export interface ProxyStatusDTO {
+  caddy_running: boolean;
+  caddy_proxy_addr?: string;
+  caddy_route_count: number;
+  nginx: NginxStatusDTO;
+}
+
 export interface TunnelStatusDTO {
   configured: boolean;
   account_id?: string;
@@ -356,6 +387,8 @@ interface WailsDesktopApp {
   SetupTunnel(req: { account_id: string; api_token: string; tunnel_name?: string; tunnel_id?: string }): Promise<TunnelStatusDTO>;
   GetGoDaddyStatus(): Promise<GoDaddyStatusDTO>;
   SetupGoDaddy(req: { api_key?: string; api_secret?: string; public_ip?: string }): Promise<GoDaddyStatusDTO>;
+  GetProxyStatus(): Promise<ProxyStatusDTO>;
+  SetupNginx(req: NginxSetupRequest): Promise<NginxStatusDTO>;
   GetWebhookStatus(idOrName: string): Promise<WebhookStatusResponse>;
   ConfigureWebhook(idOrName: string, req: { secret?: string; auto_deploy: boolean; webhook_hostname?: string }): Promise<ConfigureWebhookResponse>;
   TailLogs(idOrName: string, tail: number): Promise<{ app_id: string; items: LogEntryDTO[] }>;
@@ -626,6 +659,12 @@ const webBridge: WailsDesktopApp = {
   SetupGoDaddy(req: { api_key?: string; api_secret?: string; public_ip?: string }): Promise<GoDaddyStatusDTO> {
     return webFetchJSON("POST", "/api/v1/dns/godaddy/setup", req);
   },
+  GetProxyStatus(): Promise<ProxyStatusDTO> {
+    return webFetchJSON("GET", "/api/v1/proxy/status");
+  },
+  SetupNginx(req: NginxSetupRequest): Promise<NginxStatusDTO> {
+    return webFetchJSON("POST", "/api/v1/proxy/nginx/setup", req);
+  },
   GetWebhookStatus(idOrName: string): Promise<WebhookStatusResponse> {
     return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/webhook`);
   },
@@ -726,6 +765,25 @@ export function formatValidationErrors(app: ApplicationDTO): string {
   const errs = app.validation_errors || [];
   if (errs.length === 0) return "";
   return errs.map((e) => (e.field ? `${e.field}: ${e.message}` : e.message)).join("; ");
+}
+
+export function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+export function formatExposeMode(mode?: string): string {
+  switch ((mode || "cloudflare_tunnel").toLowerCase()) {
+    case "nginx_https":
+      return "External Nginx (VPS :80/:443)";
+    case "direct_https":
+      return "Direct HTTPS";
+    case "local_only":
+      return "Local Caddy Only";
+    case "cloudflare_tunnel":
+    default:
+      return "Cloudflare Tunnel";
+  }
 }
 
 export function formatUptime(sec: number): string {

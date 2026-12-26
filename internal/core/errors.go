@@ -11,6 +11,10 @@ var (
 	ErrValidation        = errors.New("validation error")
 	ErrInvalidTransition = errors.New("invalid state transition")
 	ErrConflict          = errors.New("conflict")
+	// ErrNginxSiteConflict means the hostname is already served by a Nginx site
+	// not managed by Orbix. It wraps ErrConflict, so errors.Is(err, ErrConflict)
+	// still holds (HTTP 409).
+	ErrNginxSiteConflict = fmt.Errorf("%w: hostname already served by an existing nginx site", ErrConflict)
 )
 
 // ValidationIssue describes a single field validation error without stopping at the first error.

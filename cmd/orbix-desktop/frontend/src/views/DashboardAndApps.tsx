@@ -24,10 +24,12 @@ import {
   ApplicationDTO,
   DomainDTO,
   EnvVarDTO,
+  ProxyStatusDTO,
   SystemInfoResponse,
   TunnelStatusDTO,
   ValidationIssueDTO,
   formatBytes,
+  formatExposeMode,
   formatUptime,
   formatValidationErrors,
   getBridge,
@@ -35,12 +37,14 @@ import {
   isDesktopMode,
 } from "../lib/orbix";
 import { Badge, Button, Card, Input, Label, ProgressBar, Select, statusTone } from "../components/ui";
+import { DomainExposeModeNotices, DomainExposeModeSelect } from "../components/DomainExposeMode";
 
 export function DashboardView({
   sysInfo,
   apps,
   domains,
   tunnel,
+  proxyStatus,
   onSelectApp,
   onNewApp,
   onRefresh,
@@ -49,6 +53,7 @@ export function DashboardView({
   apps: ApplicationDTO[];
   domains: DomainDTO[];
   tunnel: TunnelStatusDTO | null;
+  proxyStatus?: ProxyStatusDTO | null;
   onSelectApp: (app: ApplicationDTO) => void;
   onNewApp: () => void;
   onRefresh: () => void;
@@ -94,11 +99,14 @@ export function DashboardView({
             <span>DOMAINS & PROXY</span>
             <Globe className="h-4 w-4 text-sky-500" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-2 flex items-baseline gap-2 flex-wrap">
             <span className="text-2xl font-bold">{domains.length}</span>
             <Badge tone={tunnel?.caddy_running ? "success" : "neutral"}>
               Caddy {tunnel?.caddy_running ? "running" : "idle"}
             </Badge>
+            {proxyStatus?.nginx?.enabled && (
+              <Badge tone="success">Nginx active</Badge>
+            )}
           </div>
         </Card>
 
@@ -566,11 +574,21 @@ function validateWizardForm(fields: {
 
 export function NewAppWizardView({
   editingApp,
+  domains,
+  proxyStatus,
+  tunnel,
+  onOpenProxySettings,
+  onOpenSettings,
   onCreated,
   onCancel,
   notify,
 }: {
   editingApp?: ApplicationDTO | null;
+  domains?: DomainDTO[];
+  proxyStatus?: ProxyStatusDTO | null;
+  tunnel?: TunnelStatusDTO | null;
+  onOpenProxySettings?: () => void;
+  onOpenSettings?: () => void;
   onCreated: (app: ApplicationDTO) => void;
   onCancel: () => void;
   notify: (msg: string, type?: "ok" | "err") => void;
@@ -609,12 +627,19 @@ export function NewAppWizardView({
   const [restartPolicy, setRestartPolicy] = useState(editingApp?.restart_policy || "on-failure");
   const [autoDeploy, setAutoDeploy] = useState(Boolean(editingApp?.auto_deploy));
 
+  const initialAppDomains = editingApp
+    ? (domains || []).filter((d) => d.app_id === editingApp.id)
+    : [];
+  const [existingDomains, setExistingDomains] = useState<DomainDTO[]>(initialAppDomains);
   const [domainHostname, setDomainHostname] = useState("");
-  const [domainExposeMode, setDomainExposeMode] = useState("cloudflare_tunnel");
+  const [domainExposeMode, setDomainExposeMode] = useState(
+    initialAppDomains[0]?.expose_mode || "cloudflare_tunnel"
+  );
   const [deployNow, setDeployNow] = useState(!editingApp);
   const isEditingLive = Boolean(editingApp) && !editingApp?.is_draft;
 
   useEffect(() => {
+    let active = true;
     setStep(1);
     setSourceType(editingApp?.source_type === "local" ? "local" : "git");
     setName(editingApp?.name || "");
@@ -640,11 +665,36 @@ export function NewAppWizardView({
     setDeployNow(!editingApp);
 
     if (editingApp) {
-      getBridge()
+      const cachedDomains = (domains || []).filter((d) => d.app_id === editingApp.id);
+      setExistingDomains(cachedDomains);
+      setDomainExposeMode(cachedDomains[0]?.expose_mode || "cloudflare_tunnel");
+
+      const api = getBridge();
+      api
         .ListEnv(editingApp.name)
-        .then((res) => setExistingEnvVars(res.items || []))
+        .then((res) => {
+          if (active) setExistingEnvVars(res.items || []);
+        })
         .catch(() => {});
+      api
+        .ListDomains(editingApp.name)
+        .then((res) => {
+          if (!active) return;
+          const items = res.items || [];
+          setExistingDomains(items);
+          if (items.length > 0 && items[0].expose_mode) {
+            setDomainExposeMode(items[0].expose_mode);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setExistingDomains([]);
+      setDomainExposeMode("cloudflare_tunnel");
     }
+
+    return () => {
+      active = false;
+    };
   }, [editingApp?.id]);
 
   const addEnvRow = () => {
@@ -1122,8 +1172,24 @@ export function NewAppWizardView({
             )}
 
             <div className="space-y-3">
+              {existingDomains.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-500">Attached Domains</div>
+                  <div className="border rounded-lg divide-y">
+                    {existingDomains.map((d) => (
+                      <div key={d.id} className="px-3 py-2 flex items-center justify-between text-xs">
+                        <span className="font-mono">{d.hostname}</span>
+                        <div className="flex items-center gap-1.5">
+                          <Badge tone="info">{formatExposeMode(d.expose_mode)}</Badge>
+                          <Badge tone={statusTone(d.tunnel_route_status)}>{d.tunnel_route_status}</Badge>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
-                <Label>Custom Domain / Subdomain (optional)</Label>
+                <Label>{existingDomains.length > 0 ? "Add Another Custom Domain (optional)" : "Custom Domain / Subdomain (optional)"}</Label>
                 <Input
                   value={domainHostname}
                   onChange={(e) => setDomainHostname(e.target.value)}
@@ -1132,11 +1198,18 @@ export function NewAppWizardView({
               </div>
               <div>
                 <Label>Domain Expose Mode</Label>
-                <Select value={domainExposeMode} onChange={(e) => setDomainExposeMode(e.target.value)}>
-                  <option value="cloudflare_tunnel">Cloudflare Tunnel (HTTPS, zero open ports)</option>
-                  <option value="direct_https">Direct HTTPS (GoDaddy / External DNS + Caddy Let's Encrypt :80/:443)</option>
-                  <option value="local_only">Local Caddy route only (HTTP)</option>
-                </Select>
+                <DomainExposeModeSelect
+                  value={domainExposeMode}
+                  onChange={setDomainExposeMode}
+                  proxyStatus={proxyStatus}
+                />
+                <DomainExposeModeNotices
+                  value={domainExposeMode}
+                  proxyStatus={proxyStatus}
+                  tunnel={tunnel}
+                  onOpenProxySettings={onOpenProxySettings}
+                  onOpenSettings={onOpenSettings}
+                />
               </div>
               <label
                 className={`flex items-center gap-2 text-sm font-medium pt-2 ${
@@ -1175,7 +1248,12 @@ export function NewAppWizardView({
                 {existingEnvVars.length + envRows.length}
               </div>
               <div>
-                <strong>Domain:</strong> {domainHostname || "none"}
+                <strong>Domain:</strong>{" "}
+                {domainHostname
+                  ? `${domainHostname} (${formatExposeMode(domainExposeMode)})`
+                  : existingDomains.length > 0
+                  ? existingDomains.map((d) => `${d.hostname} (${formatExposeMode(d.expose_mode)})`).join(", ")
+                  : "none"}
               </div>
             </div>
           </>

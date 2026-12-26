@@ -1,0 +1,1414 @@
+#!/usr/bin/env python3
+"""Privileged Nginx bridge helper for Orbix Deploy.
+
+Implements the protocol in docs/architecture/nginx-bridge-protocol.md:
+  orbix-nginx-reload <trigger_file> <status_file>
+
+Security model:
+- Reads immutable bridge configuration from /etc/orbix/nginx-bridge.json
+  (overridable only via ORBIX_NGINX_BRIDGE_CONFIG for tests).
+- Never trusts the trigger file for sites_dir, published_dir, acme_webroot,
+  upstream_addr, or allowed_cert_dirs.
+- Prevents TOCTOU privilege escalation from `orbix` to `root`:
+  each `sites_dir/*.conf` is opened once with O_NOFOLLOW (rejecting symlinks
+  and non-regular files), read once from that fd, validated on those exact
+  bytes, staged into a root-owned temp directory next to `published_dir`, and
+  published atomically into root-owned `published_dir` (0755/0644). Nginx only
+  includes `published_dir/*.conf`, never `sites_dir`. `sites_dir` is never read
+  again after validation.
+- Keeps a backup of the previous `published_dir` set and restores it atomically
+  on conflict, `nginx -t` failure, or reload failure.
+- Invokes all external commands using argument lists (never shell=True).
+- Uses `certbot certonly --webroot` with `--email=<value>` (never `--nginx`).
+- Writes status atomically as root:orbix 0640.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import errno
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from typing import Callable, Optional, Sequence
+
+try:
+    import grp
+except ImportError:  # pragma: no cover - Windows test host
+    grp = None  # type: ignore[assignment]
+
+DEFAULT_BRIDGE_CONFIG_PATH = "/etc/orbix/nginx-bridge.json"
+ENV_BRIDGE_CONFIG_PATH = "ORBIX_NGINX_BRIDGE_CONFIG"
+DEFAULT_LETSENCRYPT_LIVE_DIR = "/etc/letsencrypt/live"
+DEFAULT_STATUS_GROUP = "orbix"
+MAX_TRIGGER_BYTES = 256 * 1024
+MAX_SITE_CONF_BYTES = 256 * 1024
+MAX_ERROR_BYTES = 4096
+
+HOSTNAME_RE = re.compile(
+    r"\A([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z"
+)
+EMAIL_RE = re.compile(
+    r"\A[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}\Z"
+)
+REQUEST_ID_RE = re.compile(r"\A[A-Za-z0-9._:-]{1,128}\Z")
+UPSTREAM_ADDR_RE = re.compile(r"\A[A-Za-z0-9.\[\]:-]{1,255}\Z")
+NGINX_VERSION_RE = re.compile(r"nginx/([0-9]+(?:\.[0-9]+)*)")
+CONFIG_FILE_HEADER_RE = re.compile(r"^# configuration file (.+):\s*$")
+CONFLICTING_SERVER_NAME_RE = re.compile(
+    r"conflicting server name", re.IGNORECASE
+)
+TIMEOUT_RE = re.compile(r"\A[0-9]+(ms|s|m|h|d)?\Z")
+BODY_SIZE_RE = re.compile(r"\A[0-9]+[kKmMgG]?\Z")
+HEADER_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
+HEADER_VALUE_RE = re.compile(r"\A[^\x00-\x1f\x7f;{}]{1,256}\Z")
+REDIRECT_URL_RE = re.compile(r"\Ahttps://[A-Za-z0-9.$_/:?=&%-]{1,512}\Z")
+
+ALLOWED_ACTIONS = frozenset({"probe", "apply"})
+ALLOWED_TLS_MODES = frozenset({"", "none", "certbot", "wildcard"})
+
+ALLOWED_DIRECTIVES = frozenset(
+    {
+        "server",
+        "listen",
+        "server_name",
+        "location",
+        "root",
+        "return",
+        "proxy_pass",
+        "proxy_http_version",
+        "proxy_set_header",
+        "proxy_buffering",
+        "proxy_request_buffering",
+        "proxy_read_timeout",
+        "proxy_send_timeout",
+        "client_max_body_size",
+        "ssl_certificate",
+        "ssl_certificate_key",
+        "ssl_protocols",
+        "ssl_prefer_server_ciphers",
+    }
+)
+
+ALLOWED_LISTEN_ARGS = frozenset(
+    {
+        ("80",),
+        ("[::]:80",),
+        ("443", "ssl"),
+        ("[::]:443", "ssl"),
+    }
+)
+
+ALLOWED_LOCATION_ARGS = frozenset(
+    {
+        ("^~", "/.well-known/acme-challenge/"),
+        ("/",),
+    }
+)
+
+ALLOWED_SSL_PROTOCOLS = frozenset({"TLSv1.2", "TLSv1.3"})
+ALLOWED_REDIRECT_CODES = frozenset({"301", "302", "307", "308"})
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+CommandRunner = Callable[[Sequence[str]], CommandResult]
+WhichFunc = Callable[[str], Optional[str]]
+
+
+@dataclass(frozen=True)
+class BridgeConfig:
+    version: int
+    sites_dir: str
+    published_dir: str
+    acme_webroot: str
+    upstream_addr: str
+    allowed_cert_dirs: tuple[str, ...]
+    include_file: str = ""
+
+
+@dataclass
+class ValidationError(Exception):
+    message: str
+
+
+@dataclass
+class NginxStatement:
+    name: str
+    args: tuple[str, ...]
+    line: int
+    block: Optional[list["NginxStatement"]] = None
+
+
+def default_command_runner(argv: Sequence[str]) -> CommandResult:
+    try:
+        proc = subprocess.run(
+            list(argv),
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return CommandResult(
+            returncode=proc.returncode,
+            stdout=proc.stdout or "",
+            stderr=proc.stderr or "",
+        )
+    except FileNotFoundError:
+        return CommandResult(
+            returncode=127,
+            stdout="",
+            stderr=f"command not found: {argv[0]}",
+        )
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def truncate_utf8(text: str, max_bytes: int = MAX_ERROR_BYTES) -> str:
+    cleaned = text.strip()
+    raw = cleaned.encode("utf-8", errors="replace")
+    if len(raw) <= max_bytes:
+        return cleaned
+    return raw[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+
+
+def is_valid_hostname(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    if len(value) > 253:
+        return False
+    return bool(HOSTNAME_RE.match(value))
+
+
+def is_valid_email(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    if len(value) > 254:
+        return False
+    return bool(EMAIL_RE.match(value))
+
+
+def _contains_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _is_abs_path(path_str: str) -> bool:
+    return path_str.startswith("/") or os.path.isabs(path_str)
+
+
+def _is_root_uid() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _fsync_dir(dir_path: str) -> None:
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        dfd = os.open(dir_path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def is_path_within_roots(path_str: str, allowed_dirs: Sequence[str]) -> bool:
+    if not isinstance(path_str, str) or not path_str or _contains_control_chars(path_str):
+        return False
+    if not _is_abs_path(path_str):
+        return False
+    try:
+        resolved_target = os.path.realpath(path_str)
+    except OSError:
+        return False
+
+    for root in allowed_dirs:
+        if not root or _contains_control_chars(root):
+            continue
+        try:
+            resolved_root = os.path.realpath(root)
+            common = os.path.commonpath([resolved_target, resolved_root])
+        except (OSError, ValueError):
+            continue
+        if common == resolved_root and resolved_target != resolved_root:
+            return True
+    return False
+
+
+def is_file_readable(path_str: str) -> bool:
+    try:
+        if not os.path.isfile(path_str):
+            return False
+        with open(path_str, "rb"):
+            return True
+    except OSError:
+        return False
+
+
+def load_bridge_config(config_path: str) -> BridgeConfig:
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except OSError as exc:
+        raise ValidationError(f"unable to read bridge config {config_path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValidationError(f"invalid bridge config JSON {config_path}: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise ValidationError("bridge config must be a JSON object")
+
+    version = raw.get("version")
+    if type(version) is not int or version != 1:
+        raise ValidationError(f"unsupported bridge config version: {version!r}")
+
+    sites_dir = raw.get("sites_dir")
+    published_dir = raw.get("published_dir")
+    acme_webroot = raw.get("acme_webroot")
+    upstream_addr = raw.get("upstream_addr")
+    allowed_cert_dirs = raw.get("allowed_cert_dirs")
+    include_file = raw.get("include_file", "")
+
+    if not isinstance(sites_dir, str) or not _is_abs_path(sites_dir) or _contains_control_chars(sites_dir):
+        raise ValidationError("bridge config sites_dir must be an absolute path")
+    if (
+        not isinstance(published_dir, str)
+        or not _is_abs_path(published_dir)
+        or _contains_control_chars(published_dir)
+    ):
+        raise ValidationError("bridge config published_dir must be an absolute path")
+    if os.path.realpath(published_dir) == os.path.realpath(sites_dir):
+        raise ValidationError("bridge config published_dir must be distinct from sites_dir")
+    if is_path_within_roots(published_dir, (sites_dir,)) or is_path_within_roots(
+        sites_dir, (published_dir,)
+    ):
+        raise ValidationError("bridge config published_dir and sites_dir must not overlap")
+    if not isinstance(acme_webroot, str) or not _is_abs_path(acme_webroot) or _contains_control_chars(acme_webroot):
+        raise ValidationError("bridge config acme_webroot must be an absolute path")
+    if not isinstance(upstream_addr, str) or not UPSTREAM_ADDR_RE.match(upstream_addr):
+        raise ValidationError("bridge config upstream_addr is invalid")
+    if (
+        not isinstance(allowed_cert_dirs, list)
+        or not allowed_cert_dirs
+        or not all(
+            isinstance(d, str) and _is_abs_path(d) and not _contains_control_chars(d)
+            for d in allowed_cert_dirs
+        )
+    ):
+        raise ValidationError("bridge config allowed_cert_dirs must be a non-empty list of absolute paths")
+    if include_file is not None and not isinstance(include_file, str):
+        raise ValidationError("bridge config include_file must be a string")
+
+    return BridgeConfig(
+        version=1,
+        sites_dir=sites_dir,
+        published_dir=published_dir,
+        acme_webroot=acme_webroot,
+        upstream_addr=upstream_addr,
+        allowed_cert_dirs=tuple(allowed_cert_dirs),
+        include_file=include_file or "",
+    )
+
+
+def tokenize_nginx(text: str, filename: str) -> list[tuple[str, str, int]]:
+    """Tokenize Nginx configuration text into (kind, value, line_no).
+
+    Kinds: 'WORD', 'LBRACE', 'RBRACE', 'SEMI'.
+    """
+    tokens: list[tuple[str, str, int]] = []
+    i = 0
+    n = len(text)
+    line = 1
+
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if ch in " \t\r":
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "{":
+            tokens.append(("LBRACE", "{", line))
+            i += 1
+            continue
+        if ch == "}":
+            tokens.append(("RBRACE", "}", line))
+            i += 1
+            continue
+        if ch == ";":
+            tokens.append(("SEMI", ";", line))
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            start_line = line
+            i += 1
+            buf: list[str] = []
+            closed = False
+            while i < n:
+                c = text[i]
+                if c == "\\" and i + 1 < n:
+                    nxt = text[i + 1]
+                    if nxt == "\n":
+                        line += 1
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                if c == quote:
+                    closed = True
+                    i += 1
+                    break
+                if c == "\n":
+                    line += 1
+                buf.append(c)
+                i += 1
+            if not closed:
+                raise ValidationError(f"{filename}:{start_line}: unterminated string literal")
+            tokens.append(("WORD", "".join(buf), start_line))
+            continue
+
+        start_line = line
+        buf = []
+        while i < n and text[i] not in " \t\r\n{};#":
+            if text[i] in ("'", '"'):
+                raise ValidationError(f"{filename}:{line}: unexpected quote inside token")
+            buf.append(text[i])
+            i += 1
+        tokens.append(("WORD", "".join(buf), start_line))
+
+    return tokens
+
+
+def parse_nginx_statements(
+    tokens: list[tuple[str, str, int]],
+    filename: str,
+    pos: int = 0,
+    expect_rbrace: bool = False,
+) -> tuple[list[NginxStatement], int]:
+    stmts: list[NginxStatement] = []
+    n = len(tokens)
+
+    while pos < n:
+        kind, val, line = tokens[pos]
+        if kind == "RBRACE":
+            if not expect_rbrace:
+                raise ValidationError(f"{filename}:{line}: unexpected '}}'")
+            return stmts, pos + 1
+        if kind == "SEMI":
+            raise ValidationError(f"{filename}:{line}: unexpected empty statement ';'")
+        if kind == "LBRACE":
+            raise ValidationError(f"{filename}:{line}: unexpected '{{' without directive")
+
+        directive_name = val
+        directive_line = line
+        pos += 1
+        args: list[str] = []
+
+        while pos < n and tokens[pos][0] == "WORD":
+            args.append(tokens[pos][1])
+            pos += 1
+
+        if pos >= n:
+            raise ValidationError(
+                f"{filename}:{directive_line}: unterminated directive '{directive_name}'"
+            )
+
+        term_kind, _, term_line = tokens[pos]
+        if term_kind == "SEMI":
+            stmts.append(NginxStatement(directive_name, tuple(args), directive_line, None))
+            pos += 1
+        elif term_kind == "LBRACE":
+            pos += 1
+            children, pos = parse_nginx_statements(tokens, filename, pos, expect_rbrace=True)
+            stmts.append(NginxStatement(directive_name, tuple(args), directive_line, children))
+        else:
+            raise ValidationError(
+                f"{filename}:{term_line}: expected ';' or '{{' after directive '{directive_name}'"
+            )
+
+    if expect_rbrace:
+        raise ValidationError(f"{filename}: unclosed '{{' block")
+
+    return stmts, pos
+
+
+def _validate_location_block(
+    loc_stmt: NginxStatement,
+    file_path: str,
+    cfg: BridgeConfig,
+) -> None:
+    if loc_stmt.block is None:
+        raise ValidationError(f"{file_path}:{loc_stmt.line}: 'location' must be a block")
+    if loc_stmt.args not in ALLOWED_LOCATION_ARGS:
+        raise ValidationError(
+            f"{file_path}:{loc_stmt.line}: disallowed location target {' '.join(loc_stmt.args)!r}"
+        )
+
+    is_acme = loc_stmt.args == ("^~", "/.well-known/acme-challenge/")
+    expected_proxy_pass = f"http://{cfg.upstream_addr}"
+
+    for stmt in loc_stmt.block:
+        if stmt.name not in ALLOWED_DIRECTIVES:
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: directive '{stmt.name}' is not allowed"
+            )
+        if stmt.block is not None:
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: nested block '{stmt.name}' is not allowed inside location"
+            )
+
+        if stmt.name == "root":
+            if not is_acme:
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'root' is only allowed in ACME challenge location"
+                )
+            if stmt.args != (cfg.acme_webroot,):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'root' must match configured acme_webroot"
+                )
+        elif stmt.name == "return":
+            if is_acme:
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'return' is not allowed in ACME challenge location"
+                )
+            if (
+                len(stmt.args) != 2
+                or stmt.args[0] not in ALLOWED_REDIRECT_CODES
+                or not REDIRECT_URL_RE.match(stmt.args[1])
+            ):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: disallowed 'return' directive arguments"
+                )
+        elif stmt.name == "proxy_pass":
+            if is_acme:
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'proxy_pass' is not allowed in ACME challenge location"
+                )
+            if stmt.args != (expected_proxy_pass,):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'proxy_pass' must be '{expected_proxy_pass}'"
+                )
+        elif stmt.name == "proxy_http_version":
+            if stmt.args != ("1.1",):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'proxy_http_version' must be '1.1'"
+                )
+        elif stmt.name == "proxy_set_header":
+            if (
+                len(stmt.args) != 2
+                or not HEADER_NAME_RE.match(stmt.args[0])
+                or not HEADER_VALUE_RE.match(stmt.args[1])
+            ):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: invalid 'proxy_set_header' arguments"
+                )
+        elif stmt.name in ("proxy_buffering", "proxy_request_buffering"):
+            if stmt.args not in (("on",), ("off",)):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: '{stmt.name}' must be 'on' or 'off'"
+                )
+        elif stmt.name in ("proxy_read_timeout", "proxy_send_timeout"):
+            if len(stmt.args) != 1 or not TIMEOUT_RE.match(stmt.args[0]):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: invalid '{stmt.name}' value"
+                )
+        elif stmt.name == "client_max_body_size":
+            if len(stmt.args) != 1 or not BODY_SIZE_RE.match(stmt.args[0]):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: invalid 'client_max_body_size' value"
+                )
+        else:
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: directive '{stmt.name}' is not allowed inside location"
+            )
+
+
+def _validate_server_block(
+    server_stmt: NginxStatement,
+    file_path: str,
+    expected_hostname: str,
+    cfg: BridgeConfig,
+) -> None:
+    if server_stmt.block is None:
+        raise ValidationError(f"{file_path}:{server_stmt.line}: 'server' must be a block")
+    if server_stmt.args:
+        raise ValidationError(
+            f"{file_path}:{server_stmt.line}: 'server' takes no arguments"
+        )
+
+    listen_count = 0
+    server_name_count = 0
+
+    for stmt in server_stmt.block:
+        if stmt.name not in ALLOWED_DIRECTIVES:
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: directive '{stmt.name}' is not allowed"
+            )
+
+        if stmt.name == "location":
+            _validate_location_block(stmt, file_path, cfg)
+            continue
+
+        if stmt.block is not None:
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: unexpected block directive '{stmt.name}' inside server"
+            )
+
+        if stmt.name == "listen":
+            if stmt.args not in ALLOWED_LISTEN_ARGS:
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: disallowed 'listen' form {' '.join(stmt.args)!r}"
+                )
+            listen_count += 1
+        elif stmt.name == "server_name":
+            if len(stmt.args) != 1 or stmt.args[0] != expected_hostname:
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'server_name' must be exactly '{expected_hostname}'"
+                )
+            server_name_count += 1
+        elif stmt.name in ("ssl_certificate", "ssl_certificate_key"):
+            if len(stmt.args) != 1 or not is_path_within_roots(stmt.args[0], cfg.allowed_cert_dirs):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: '{stmt.name}' path is outside allowed_cert_dirs"
+                )
+        elif stmt.name == "ssl_protocols":
+            if not stmt.args or not all(p in ALLOWED_SSL_PROTOCOLS for p in stmt.args):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: disallowed 'ssl_protocols' value"
+                )
+        elif stmt.name == "ssl_prefer_server_ciphers":
+            if stmt.args not in (("on",), ("off",)):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: 'ssl_prefer_server_ciphers' must be 'on' or 'off'"
+                )
+        elif stmt.name == "client_max_body_size":
+            if len(stmt.args) != 1 or not BODY_SIZE_RE.match(stmt.args[0]):
+                raise ValidationError(
+                    f"{file_path}:{stmt.line}: invalid 'client_max_body_size' value"
+                )
+        else:
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: directive '{stmt.name}' is not allowed at server level"
+            )
+
+    if listen_count == 0:
+        raise ValidationError(f"{file_path}:{server_stmt.line}: server block missing 'listen'")
+    if server_name_count != 1:
+        raise ValidationError(
+            f"{file_path}:{server_stmt.line}: server block must contain exactly one 'server_name'"
+        )
+
+
+def read_regular_file_nofollow(file_path: str, max_bytes: int = MAX_SITE_CONF_BYTES) -> bytes:
+    """Open file_path once with O_NOFOLLOW, verify regular file via fstat, and read its bytes."""
+    if os.path.islink(file_path):
+        raise ValidationError(f"{file_path}: symlinks are not allowed")
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(file_path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValidationError(f"{file_path}: symlinks are not allowed") from exc
+        raise ValidationError(f"{file_path}: unable to open file: {exc}") from exc
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValidationError(f"{file_path}: not a regular file")
+        if st.st_size > max_bytes:
+            raise ValidationError(f"{file_path}: exceeds maximum size of {max_bytes} bytes")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValidationError(f"{file_path}: exceeds maximum size of {max_bytes} bytes")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except ValidationError:
+        raise
+    except OSError as exc:
+        raise ValidationError(f"{file_path}: unable to read file: {exc}") from exc
+    finally:
+        os.close(fd)
+
+
+def validate_site_conf_bytes(
+    file_path: str,
+    expected_hostname: str,
+    raw_bytes: bytes,
+    cfg: BridgeConfig,
+) -> None:
+    try:
+        content = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValidationError(f"{file_path}: invalid UTF-8 content: {exc}") from exc
+
+    tokens = tokenize_nginx(content, file_path)
+    stmts, _ = parse_nginx_statements(tokens, file_path)
+
+    if not stmts:
+        raise ValidationError(f"{file_path}:1: empty site configuration")
+
+    for stmt in stmts:
+        if stmt.name != "server":
+            raise ValidationError(
+                f"{file_path}:{stmt.line}: top-level directive '{stmt.name}' is not allowed"
+            )
+        _validate_server_block(stmt, file_path, expected_hostname, cfg)
+
+
+def read_and_validate_sites_dir(cfg: BridgeConfig) -> dict[str, bytes]:
+    """Read every sites_dir/*.conf once (O_NOFOLLOW + S_ISREG) and validate those exact bytes."""
+    if os.path.islink(cfg.sites_dir) or not os.path.isdir(cfg.sites_dir):
+        raise ValidationError(f"sites_dir does not exist or is invalid: {cfg.sites_dir}")
+
+    validated: dict[str, bytes] = {}
+    entries = sorted(os.listdir(cfg.sites_dir))
+    for name in entries:
+        if not name.endswith(".conf"):
+            continue
+        expected_hostname = name[: -len(".conf")]
+        full_path = os.path.join(cfg.sites_dir, name)
+        if not is_valid_hostname(expected_hostname):
+            raise ValidationError(
+                f"{full_path}: filename '{name}' does not correspond to a valid hostname"
+            )
+        raw_bytes = read_regular_file_nofollow(full_path)
+        validate_site_conf_bytes(full_path, expected_hostname, raw_bytes, cfg)
+        validated[name] = raw_bytes
+
+    return validated
+
+
+def _write_published_file_atomic(target_path: str, raw_bytes: bytes) -> None:
+    parent = os.path.dirname(os.path.abspath(target_path))
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=".orbix-pub.",
+        suffix=".tmp",
+        dir=parent,
+    )
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw_bytes)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp_path, 0o644)
+        except OSError:
+            pass
+        if _is_root_uid():
+            os.chown(tmp_path, 0, 0)
+        os.replace(tmp_path, target_path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _ensure_published_dir(published_dir: str) -> None:
+    if os.path.islink(published_dir):
+        raise ValidationError(f"published_dir must not be a symlink: {published_dir}")
+    os.makedirs(published_dir, mode=0o755, exist_ok=True)
+    try:
+        os.chmod(published_dir, 0o755)
+    except OSError:
+        pass
+    if _is_root_uid():
+        os.chown(published_dir, 0, 0)
+
+
+def snapshot_published_dir(published_dir: str) -> dict[str, bytes]:
+    """Capture the current root-owned published *.conf files for rollback."""
+    snapshot: dict[str, bytes] = {}
+    if not os.path.isdir(published_dir):
+        return snapshot
+    for name in sorted(os.listdir(published_dir)):
+        if not name.endswith(".conf"):
+            continue
+        full_path = os.path.join(published_dir, name)
+        if os.path.islink(full_path) or not os.path.isfile(full_path):
+            continue
+        with open(full_path, "rb") as fh:
+            snapshot[name] = fh.read()
+    return snapshot
+
+
+def publish_validated_sites(published_dir: str, validated_sites: dict[str, bytes]) -> None:
+    """Stage validated bytes in a root-owned temp dir next to published_dir, then publish atomically."""
+    _ensure_published_dir(published_dir)
+    pub_abs = os.path.abspath(published_dir)
+    pub_parent = os.path.dirname(pub_abs)
+
+    stage_dir = tempfile.mkdtemp(prefix=".orbix-sites-stage.", dir=pub_parent)
+    try:
+        try:
+            os.chmod(stage_dir, 0o700)
+        except OSError:
+            pass
+        if _is_root_uid():
+            os.chown(stage_dir, 0, 0)
+
+        # Stage each validated file (fsync + 0644 + root:root) inside the root-owned staging dir.
+        staged_paths: dict[str, str] = {}
+        for name in sorted(validated_sites):
+            stage_path = os.path.join(stage_dir, name)
+            _write_published_file_atomic(stage_path, validated_sites[name])
+            staged_paths[name] = stage_path
+
+        # Atomically move each staged file into published_dir.
+        for name, stage_path in staged_paths.items():
+            os.replace(stage_path, os.path.join(pub_abs, name))
+
+        # Remove any previously published *.conf files no longer present in sites_dir.
+        for existing in sorted(os.listdir(pub_abs)):
+            if not existing.endswith(".conf"):
+                continue
+            if existing not in validated_sites:
+                os.unlink(os.path.join(pub_abs, existing))
+
+        _fsync_dir(pub_abs)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def restore_published_sites(published_dir: str, previous_sites: dict[str, bytes]) -> None:
+    """Restore published_dir to the backed-up set atomically."""
+    publish_validated_sites(published_dir, previous_sites)
+
+
+def _extract_server_names_from_section(section_text: str) -> list[str]:
+    """Best-effort tokenizer for user-owned Nginx config sections from `nginx -T`."""
+    names: list[str] = []
+    i = 0
+    n = len(section_text)
+    block_stack: list[str] = []
+    current_words: list[str] = []
+
+    while i < n:
+        ch = section_text[i]
+        if ch in " \t\r\n":
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and section_text[i] != "\n":
+                i += 1
+            continue
+        if ch == "{":
+            block_name = current_words[0] if current_words else ""
+            block_stack.append(block_name)
+            current_words = []
+            i += 1
+            continue
+        if ch == "}":
+            if block_stack:
+                block_stack.pop()
+            current_words = []
+            i += 1
+            continue
+        if ch == ";":
+            if current_words and current_words[0] == "server_name" and "server" in block_stack:
+                names.extend(w.lower() for w in current_words[1:])
+            current_words = []
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            buf: list[str] = []
+            while i < n:
+                c = section_text[i]
+                if c == "\\" and i + 1 < n:
+                    buf.append(section_text[i + 1])
+                    i += 2
+                    continue
+                if c == quote:
+                    i += 1
+                    break
+                buf.append(c)
+                i += 1
+            current_words.append("".join(buf))
+            continue
+
+        buf = []
+        while i < n and section_text[i] not in " \t\r\n{};#":
+            if section_text[i] in ("'", '"'):
+                quote = section_text[i]
+                i += 1
+                while i < n and section_text[i] != quote:
+                    if section_text[i] == "\\" and i + 1 < n:
+                        buf.append(section_text[i + 1])
+                        i += 2
+                        continue
+                    buf.append(section_text[i])
+                    i += 1
+                if i < n and section_text[i] == quote:
+                    i += 1
+                continue
+            buf.append(section_text[i])
+            i += 1
+        current_words.append("".join(buf))
+
+    return names
+
+
+def find_server_name_conflicts(
+    nginx_dump: str,
+    check_hostnames: Sequence[str],
+    published_dir: str,
+) -> list[dict[str, str]]:
+    if not check_hostnames:
+        return []
+
+    targets = {h.lower() for h in check_hostnames}
+    sections: list[tuple[str, list[str]]] = []
+    current_file: Optional[str] = None
+    current_lines: list[str] = []
+
+    for line in nginx_dump.splitlines():
+        match = CONFIG_FILE_HEADER_RE.match(line)
+        if match:
+            if current_file is not None:
+                sections.append((current_file, current_lines))
+            current_file = match.group(1).strip()
+            current_lines = []
+        elif current_file is not None:
+            current_lines.append(line)
+
+    if current_file is not None:
+        sections.append((current_file, current_lines))
+
+    conflicts: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for file_path, lines in sections:
+        if is_path_within_roots(file_path, (published_dir,)):
+            continue
+        section_text = "\n".join(lines)
+        declared_names = _extract_server_names_from_section(section_text)
+        for name in declared_names:
+            if name in targets:
+                key = (name, file_path)
+                if key not in seen:
+                    seen.add(key)
+                    conflicts.append({"hostname": name, "file": file_path})
+
+    return conflicts
+
+
+def parse_nginx_version(runner: CommandRunner) -> str:
+    res = runner(["nginx", "-v"])
+    combined = f"{res.stderr}\n{res.stdout}"
+    match = NGINX_VERSION_RE.search(combined)
+    return match.group(1) if match else ""
+
+
+def collect_existing_certs(
+    hostnames: Sequence[str],
+    letsencrypt_live_dir: str,
+) -> dict[str, dict[str, str]]:
+    certs: dict[str, dict[str, str]] = {}
+    seen: set[str] = set()
+    for host in hostnames:
+        if host in seen:
+            continue
+        seen.add(host)
+        cert_path = os.path.join(letsencrypt_live_dir, host, "fullchain.pem")
+        key_path = os.path.join(letsencrypt_live_dir, host, "privkey.pem")
+        if is_file_readable(cert_path) and is_file_readable(key_path):
+            certs[host] = {
+                "cert_path": cert_path,
+                "key_path": key_path,
+            }
+    return certs
+
+
+def write_status_atomic(
+    status_path: str,
+    payload: dict[str, object],
+    status_group: str = DEFAULT_STATUS_GROUP,
+) -> None:
+    parent = os.path.dirname(os.path.abspath(status_path))
+    os.makedirs(parent, exist_ok=True)
+    data = (json.dumps(payload, indent=2, sort_keys=False) + "\n").encode("utf-8")
+
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=".reload-status.",
+        suffix=".tmp",
+        dir=parent,
+    )
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp_path, 0o640)
+        except OSError:
+            pass
+        if grp is not None and _is_root_uid():
+            try:
+                gid = grp.getgrnam(status_group).gr_gid
+                os.chown(tmp_path, 0, gid)
+            except (KeyError, OSError):
+                pass
+        os.replace(tmp_path, status_path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def build_status(
+    *,
+    request_id: str,
+    action: str,
+    status: str,
+    error: str = "",
+    conflicts: Optional[list[dict[str, str]]] = None,
+    nginx_version: str = "",
+    certbot_found: bool = False,
+    wildcard_readable: bool = False,
+    certs: Optional[dict[str, dict[str, str]]] = None,
+    reloaded: bool = False,
+) -> dict[str, object]:
+    return {
+        "version": 1,
+        "request_id": request_id,
+        "action": action,
+        "ok": status == "ok",
+        "status": status,
+        "error": error,
+        "conflicts": conflicts if conflicts is not None else [],
+        "nginx_version": nginx_version,
+        "certbot_found": certbot_found,
+        "wildcard_readable": wildcard_readable,
+        "certs": certs if certs is not None else {},
+        "reloaded": reloaded,
+        "finished_at": utc_now_iso(),
+    }
+
+
+@dataclass(frozen=True)
+class ParsedTrigger:
+    request_id: str
+    action: str
+    tls_mode: str = ""
+    certbot_email: str = ""
+    check_hostnames: tuple[str, ...] = field(default_factory=tuple)
+    issue_certs: tuple[str, ...] = field(default_factory=tuple)
+    wildcard_cert_path: str = ""
+    wildcard_key_path: str = ""
+
+
+def parse_and_validate_trigger(
+    trigger_path: str,
+    cfg: BridgeConfig,
+) -> tuple[Optional[ParsedTrigger], str, str, Optional[str]]:
+    """Return (parsed_trigger, request_id, action, error_message)."""
+    try:
+        size = os.path.getsize(trigger_path)
+        if size > MAX_TRIGGER_BYTES:
+            return None, "", "", f"trigger file exceeds {MAX_TRIGGER_BYTES} bytes"
+        with open(trigger_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except OSError as exc:
+        return None, "", "", f"unable to read trigger file: {exc}"
+    except json.JSONDecodeError as exc:
+        return None, "", "", f"invalid trigger JSON: {exc}"
+
+    if not isinstance(raw, dict):
+        return None, "", "", "trigger payload must be a JSON object"
+
+    raw_req_id = raw.get("request_id")
+    request_id = raw_req_id if isinstance(raw_req_id, str) and REQUEST_ID_RE.match(raw_req_id) else ""
+    raw_action = raw.get("action")
+    action = raw_action if isinstance(raw_action, str) and raw_action in ALLOWED_ACTIONS else ""
+
+    if not request_id:
+        return None, "", action, "invalid or missing request_id"
+
+    version = raw.get("version")
+    if type(version) is not int or version != 1:
+        return None, request_id, action, f"unsupported trigger version: {version!r}"
+
+    if not action:
+        return None, request_id, "", f"unsupported action: {raw_action!r}"
+
+    raw_tls = raw.get("tls_mode")
+    if raw_tls is None:
+        tls_mode = ""
+    elif isinstance(raw_tls, str) and raw_tls in ALLOWED_TLS_MODES:
+        tls_mode = raw_tls
+    else:
+        return None, request_id, action, f"unsupported tls_mode: {raw_tls!r}"
+
+    raw_email = raw.get("certbot_email")
+    if raw_email is None or raw_email == "":
+        certbot_email = ""
+    elif isinstance(raw_email, str) and is_valid_email(raw_email):
+        certbot_email = raw_email
+    else:
+        return None, request_id, action, "invalid certbot_email"
+
+    def parse_host_list(field_name: str) -> tuple[Optional[tuple[str, ...]], Optional[str]]:
+        val = raw.get(field_name)
+        if val is None:
+            return (), None
+        if not isinstance(val, list):
+            return None, f"{field_name} must be a list"
+        out: list[str] = []
+        for item in val:
+            if not is_valid_hostname(item):
+                return None, f"invalid hostname in {field_name}: {item!r}"
+            out.append(item)
+        return tuple(out), None
+
+    check_hostnames, err = parse_host_list("check_hostnames")
+    if err is not None or check_hostnames is None:
+        return None, request_id, action, err or "invalid check_hostnames"
+
+    issue_certs, err = parse_host_list("issue_certs")
+    if err is not None or issue_certs is None:
+        return None, request_id, action, err or "invalid issue_certs"
+
+    if action == "apply" and tls_mode == "certbot" and issue_certs and not certbot_email:
+        return None, request_id, action, "certbot_email is required when issue_certs is non-empty"
+
+    def parse_wildcard_path(field_name: str) -> tuple[Optional[str], Optional[str]]:
+        val = raw.get(field_name)
+        if val is None or val == "":
+            return "", None
+        if not isinstance(val, str):
+            return None, f"{field_name} must be a string"
+        if not is_path_within_roots(val, cfg.allowed_cert_dirs):
+            return None, f"{field_name} resolves outside allowed_cert_dirs"
+        return val, None
+
+    wildcard_cert_path, err = parse_wildcard_path("wildcard_cert_path")
+    if err is not None or wildcard_cert_path is None:
+        return None, request_id, action, err or "invalid wildcard_cert_path"
+
+    wildcard_key_path, err = parse_wildcard_path("wildcard_key_path")
+    if err is not None or wildcard_key_path is None:
+        return None, request_id, action, err or "invalid wildcard_key_path"
+
+    return (
+        ParsedTrigger(
+            request_id=request_id,
+            action=action,
+            tls_mode=tls_mode,
+            certbot_email=certbot_email,
+            check_hostnames=check_hostnames,
+            issue_certs=issue_certs,
+            wildcard_cert_path=wildcard_cert_path,
+            wildcard_key_path=wildcard_key_path,
+        ),
+        request_id,
+        action,
+        None,
+    )
+
+
+def handle_probe(
+    trigger: ParsedTrigger,
+    runner: CommandRunner,
+    which_fn: WhichFunc,
+) -> dict[str, object]:
+    nginx_version = parse_nginx_version(runner)
+    certbot_found = bool(which_fn("certbot"))
+
+    wildcard_readable = False
+    if trigger.tls_mode == "wildcard" and trigger.wildcard_cert_path and trigger.wildcard_key_path:
+        wildcard_readable = is_file_readable(trigger.wildcard_cert_path) and is_file_readable(
+            trigger.wildcard_key_path
+        )
+
+    test_res = runner(["nginx", "-t"])
+    if test_res.returncode != 0:
+        err_text = truncate_utf8(test_res.stderr or test_res.stdout or "nginx -t failed")
+        return build_status(
+            request_id=trigger.request_id,
+            action="probe",
+            status="nginx_test_failed",
+            error=err_text,
+            nginx_version=nginx_version,
+            certbot_found=certbot_found,
+            wildcard_readable=wildcard_readable,
+            reloaded=False,
+        )
+
+    return build_status(
+        request_id=trigger.request_id,
+        action="probe",
+        status="ok",
+        nginx_version=nginx_version,
+        certbot_found=certbot_found,
+        wildcard_readable=wildcard_readable,
+        reloaded=False,
+    )
+
+
+def handle_apply(
+    trigger: ParsedTrigger,
+    cfg: BridgeConfig,
+    runner: CommandRunner,
+    which_fn: WhichFunc,
+    letsencrypt_live_dir: str,
+) -> dict[str, object]:
+    nginx_version = parse_nginx_version(runner)
+    certbot_found = bool(which_fn("certbot"))
+
+    wildcard_readable = False
+    if trigger.tls_mode == "wildcard" and trigger.wildcard_cert_path and trigger.wildcard_key_path:
+        wildcard_readable = is_file_readable(trigger.wildcard_cert_path) and is_file_readable(
+            trigger.wildcard_key_path
+        )
+
+    # Step 1: Open each sites_dir/*.conf once (O_NOFOLLOW + S_ISREG), read bytes,
+    # and validate those exact bytes. Never read sites_dir again after this step.
+    try:
+        validated_sites = read_and_validate_sites_dir(cfg)
+    except ValidationError as exc:
+        return build_status(
+            request_id=trigger.request_id,
+            action="apply",
+            status="invalid",
+            error=truncate_utf8(exc.message),
+            nginx_version=nginx_version,
+            certbot_found=certbot_found,
+            wildcard_readable=wildcard_readable,
+            reloaded=False,
+        )
+
+    # Step 2: Back up the previous root-owned published set and publish the staged bytes.
+    try:
+        previous_published = snapshot_published_dir(cfg.published_dir)
+        publish_validated_sites(cfg.published_dir, validated_sites)
+    except (ValidationError, OSError) as exc:
+        return build_status(
+            request_id=trigger.request_id,
+            action="apply",
+            status="invalid",
+            error=truncate_utf8(f"failed to publish sites: {exc}"),
+            nginx_version=nginx_version,
+            certbot_found=certbot_found,
+            wildcard_readable=wildcard_readable,
+            reloaded=False,
+        )
+
+    # Step 3: Detect server_name collisions outside published_dir via `nginx -T`.
+    if trigger.check_hostnames:
+        dump_res = runner(["nginx", "-T"])
+        if dump_res.returncode == 0:
+            conflicts = find_server_name_conflicts(
+                dump_res.stdout,
+                trigger.check_hostnames,
+                cfg.published_dir,
+            )
+            if conflicts:
+                restore_published_sites(cfg.published_dir, previous_published)
+                first = conflicts[0]
+                msg = f"hostname {first['hostname']} is already served by {first['file']}"
+                return build_status(
+                    request_id=trigger.request_id,
+                    action="apply",
+                    status="conflict",
+                    error=msg,
+                    conflicts=conflicts,
+                    nginx_version=nginx_version,
+                    certbot_found=certbot_found,
+                    wildcard_readable=wildcard_readable,
+                    reloaded=False,
+                )
+
+    # Step 4: Validate Nginx configuration with `nginx -t` (fail on conflicting server name too).
+    test_res = runner(["nginx", "-t"])
+    combined_test = "\n".join(part for part in (test_res.stderr, test_res.stdout) if part)
+    if test_res.returncode != 0 or CONFLICTING_SERVER_NAME_RE.search(combined_test):
+        restore_published_sites(cfg.published_dir, previous_published)
+        err_text = truncate_utf8(test_res.stderr or test_res.stdout or "nginx -t failed")
+        return build_status(
+            request_id=trigger.request_id,
+            action="apply",
+            status="nginx_test_failed",
+            error=err_text,
+            nginx_version=nginx_version,
+            certbot_found=certbot_found,
+            wildcard_readable=wildcard_readable,
+            reloaded=False,
+        )
+
+    # Step 5: Reload Nginx gracefully.
+    reload_res = runner(["systemctl", "reload", "nginx"])
+    if reload_res.returncode != 0:
+        restore_published_sites(cfg.published_dir, previous_published)
+        err_text = truncate_utf8(
+            reload_res.stderr or reload_res.stdout or "systemctl reload nginx failed"
+        )
+        return build_status(
+            request_id=trigger.request_id,
+            action="apply",
+            status="reload_failed",
+            error=err_text,
+            nginx_version=nginx_version,
+            certbot_found=certbot_found,
+            wildcard_readable=wildcard_readable,
+            reloaded=False,
+        )
+
+    reloaded = True
+
+    # Step 6: Issue certificates via certbot webroot (only when tls_mode=certbot).
+    if trigger.tls_mode == "certbot" and trigger.issue_certs:
+        for hostname in trigger.issue_certs:
+            certbot_cmd = [
+                "certbot",
+                "certonly",
+                "--webroot",
+                "-w",
+                cfg.acme_webroot,
+                "-d",
+                hostname,
+                f"--email={trigger.certbot_email}",
+                "--agree-tos",
+                "--non-interactive",
+                "--keep-until-expiring",
+            ]
+            cb_res = runner(certbot_cmd)
+            if cb_res.returncode != 0:
+                certs = collect_existing_certs(
+                    (*trigger.check_hostnames, *trigger.issue_certs),
+                    letsencrypt_live_dir,
+                )
+                err_text = truncate_utf8(
+                    cb_res.stderr or cb_res.stdout or f"certbot failed for {hostname}"
+                )
+                return build_status(
+                    request_id=trigger.request_id,
+                    action="apply",
+                    status="certbot_failed",
+                    error=err_text,
+                    nginx_version=nginx_version,
+                    certbot_found=certbot_found,
+                    wildcard_readable=wildcard_readable,
+                    certs=certs,
+                    reloaded=reloaded,
+                )
+
+    # Step 7: Collect certificates present for requested hostnames and return ok.
+    certs = collect_existing_certs(
+        (*trigger.check_hostnames, *trigger.issue_certs),
+        letsencrypt_live_dir,
+    )
+    return build_status(
+        request_id=trigger.request_id,
+        action="apply",
+        status="ok",
+        nginx_version=nginx_version,
+        certbot_found=certbot_found,
+        wildcard_readable=wildcard_readable,
+        certs=certs,
+        reloaded=reloaded,
+    )
+
+
+def process_request(
+    trigger_path: str,
+    status_path: str,
+    *,
+    bridge_config_path: Optional[str] = None,
+    runner: CommandRunner = default_command_runner,
+    which_fn: WhichFunc = shutil.which,
+    letsencrypt_live_dir: str = DEFAULT_LETSENCRYPT_LIVE_DIR,
+    status_group: str = DEFAULT_STATUS_GROUP,
+) -> dict[str, object]:
+    cfg_path = bridge_config_path or os.environ.get(ENV_BRIDGE_CONFIG_PATH) or DEFAULT_BRIDGE_CONFIG_PATH
+
+    try:
+        cfg = load_bridge_config(cfg_path)
+    except ValidationError as exc:
+        status_payload = build_status(
+            request_id="",
+            action="",
+            status="invalid",
+            error=truncate_utf8(exc.message),
+            certbot_found=bool(which_fn("certbot")),
+            reloaded=False,
+        )
+        write_status_atomic(status_path, status_payload, status_group=status_group)
+        return status_payload
+
+    trigger, req_id, action, err = parse_and_validate_trigger(trigger_path, cfg)
+    if err is not None or trigger is None:
+        status_payload = build_status(
+            request_id=req_id,
+            action=action,
+            status="invalid",
+            error=truncate_utf8(err or "invalid trigger"),
+            nginx_version=parse_nginx_version(runner),
+            certbot_found=bool(which_fn("certbot")),
+            reloaded=False,
+        )
+        write_status_atomic(status_path, status_payload, status_group=status_group)
+        return status_payload
+
+    if trigger.action == "probe":
+        status_payload = handle_probe(trigger, runner, which_fn)
+    else:
+        status_payload = handle_apply(
+            trigger,
+            cfg,
+            runner,
+            which_fn,
+            letsencrypt_live_dir,
+        )
+
+    write_status_atomic(status_path, status_payload, status_group=status_group)
+    return status_payload
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2:
+        sys.stderr.write("Usage: orbix-nginx-reload <trigger_file> <status_file>\n")
+        return 2
+
+    trigger_path, status_path = args
+    try:
+        process_request(trigger_path, status_path)
+    except Exception as exc:  # pragma: no cover - defensive top-level guard
+        sys.stderr.write(f"orbix-nginx-reload fatal error: {exc}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

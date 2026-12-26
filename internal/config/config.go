@@ -45,13 +45,82 @@ type WebConfig struct {
 }
 
 type Config struct {
-	DataDir        string    `json:"data_dir"`
-	AdminAddr      string    `json:"admin_addr"`
-	WebhookAddr    string    `json:"webhook_addr"`
-	CaddyAdminAddr string    `json:"caddy_admin_addr"`
-	CaddyProxyAddr string    `json:"caddy_proxy_addr"`
-	LogLevel       string    `json:"log_level"`
-	Web            WebConfig `json:"web"`
+	DataDir        string      `json:"data_dir"`
+	AdminAddr      string      `json:"admin_addr"`
+	WebhookAddr    string      `json:"webhook_addr"`
+	CaddyAdminAddr string      `json:"caddy_admin_addr"`
+	CaddyProxyAddr string      `json:"caddy_proxy_addr"`
+	LogLevel       string      `json:"log_level"`
+	Web            WebConfig   `json:"web"`
+	Nginx          NginxConfig `json:"nginx"`
+}
+
+// NginxConfig holds the installer-owned paths of the Linux Nginx bridge
+// (written by installers/linux/setup-nginx-bridge.sh). It is read-only for the
+// Admin API: whether the bridge is enabled and its TLS mode are runtime
+// settings stored in SQLite (see core.NginxSettings).
+type NginxConfig struct {
+	SitesDir        string   `json:"sites_dir"`
+	AcmeWebroot     string   `json:"acme_webroot"`
+	UpstreamAddr    string   `json:"upstream_addr,omitempty"`
+	ReloadMode      string   `json:"reload_mode"`
+	TriggerFile     string   `json:"trigger_file"`
+	StatusFile      string   `json:"status_file"`
+	AllowedCertDirs []string `json:"allowed_cert_dirs"`
+}
+
+const (
+	NginxReloadSystemdPath = "systemd_path"
+	NginxReloadSudo        = "sudo"
+	NginxReloadDirect      = "direct"
+	// DefaultNginxAcmeWebroot lives outside data_dir: Nginx must read HTTP-01
+	// challenges but has no access to /var/lib/orbix.
+	DefaultNginxAcmeWebroot = "/var/www/orbix-acme"
+)
+
+// DefaultNginxConfig derives bridge paths from dataDir (/var/lib/orbix under systemd).
+func DefaultNginxConfig(dataDir string) NginxConfig {
+	base := filepath.Join(dataDir, "nginx")
+	return NginxConfig{
+		SitesDir:        filepath.Join(base, "sites"),
+		AcmeWebroot:     DefaultNginxAcmeWebroot,
+		ReloadMode:      NginxReloadSystemdPath,
+		TriggerFile:     filepath.Join(base, ".reload-request"),
+		StatusFile:      filepath.Join(base, ".reload-status.json"),
+		AllowedCertDirs: []string{"/etc/letsencrypt/live", "/etc/letsencrypt/archive", "/etc/ssl/orbix"},
+	}
+}
+
+// EffectiveNginxUpstream returns the address Nginx vhosts proxy to (the Caddy edge by default).
+func (c Config) EffectiveNginxUpstream() string {
+	if strings.TrimSpace(c.Nginx.UpstreamAddr) != "" {
+		return c.Nginx.UpstreamAddr
+	}
+	return c.CaddyProxyAddr
+}
+
+func applyNginxDefaults(n *NginxConfig, dataDir string) {
+	def := DefaultNginxConfig(dataDir)
+	if strings.TrimSpace(n.SitesDir) == "" {
+		n.SitesDir = def.SitesDir
+	}
+	if strings.TrimSpace(n.AcmeWebroot) == "" {
+		n.AcmeWebroot = def.AcmeWebroot
+	}
+	switch n.ReloadMode {
+	case NginxReloadSystemdPath, NginxReloadSudo, NginxReloadDirect:
+	default:
+		n.ReloadMode = def.ReloadMode
+	}
+	if strings.TrimSpace(n.TriggerFile) == "" {
+		n.TriggerFile = def.TriggerFile
+	}
+	if strings.TrimSpace(n.StatusFile) == "" {
+		n.StatusFile = def.StatusFile
+	}
+	if len(n.AllowedCertDirs) == 0 {
+		n.AllowedCertDirs = def.AllowedCertDirs
+	}
 }
 
 // DefaultDataDir resolves the platform-appropriate persistent directory.
@@ -97,6 +166,7 @@ func Default(dataDir string) Config {
 			TrustProxy:      true,
 			SessionTTLHours: DefaultWebSessionTTLHours,
 		},
+		Nginx: DefaultNginxConfig(dataDir),
 	}
 }
 
@@ -230,6 +300,7 @@ func Load(dataDir string) (Config, error) {
 	if cfg.Web.SessionTTLHours <= 0 {
 		cfg.Web.SessionTTLHours = DefaultWebSessionTTLHours
 	}
+	applyNginxDefaults(&cfg.Nginx, cfg.DataDir)
 	if envAddr := strings.TrimSpace(os.Getenv(EnvAdminAddr)); envAddr != "" {
 		cfg.AdminAddr = envAddr
 	}

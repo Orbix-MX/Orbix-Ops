@@ -58,6 +58,10 @@ export function GetHealth() {
   return window['go']['main']['DesktopApp']['GetHealth']();
 }
 
+export function GetProxyStatus() {
+  return window['go']['main']['DesktopApp']['GetProxyStatus']();
+}
+
 export function GetSystemInfo() {
   return window['go']['main']['DesktopApp']['GetSystemInfo']();
 }
@@ -116,6 +120,10 @@ export function SetEnv(arg1, arg2) {
 
 export function SetupGoDaddy(arg1) {
   return window['go']['main']['DesktopApp']['SetupGoDaddy'](arg1);
+}
+
+export function SetupNginx(arg1) {
+  return window['go']['main']['DesktopApp']['SetupNginx'](arg1);
 }
 
 export function SetupTunnel(arg1) {

@@ -13,6 +13,67 @@ components:
       type: http
       scheme: bearer
   schemas:
+    NginxSetupRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      description: Runtime settings only. Installer-owned paths and reload mode cannot be changed. Disabling preserves the previous TLS settings and ignores TLS input fields.
+      properties:
+        enabled: { type: boolean }
+        tls_mode: { type: string, enum: [none, certbot, wildcard], description: Required when enabling }
+        certbot_email: { type: string, format: email, description: Required when enabling certbot }
+        wildcard_cert_path: { type: string, description: Absolute certificate path inside installer allowed_cert_dirs without parent traversal; required for wildcard }
+        wildcard_key_path: { type: string, description: Absolute key path inside installer allowed_cert_dirs without parent traversal; never echoed in responses }
+    NginxStatusDTO:
+      type: object
+      required: [supported, enabled, bridge_installed, tls_mode, certbot_found, managed_sites]
+      properties:
+        supported: { type: boolean, description: True only on Linux }
+        enabled: { type: boolean }
+        bridge_installed: { type: boolean }
+        reload_mode: { type: string, enum: [systemd_path, sudo, direct] }
+        sites_dir: { type: string }
+        tls_mode: { type: string, enum: [none, certbot, wildcard] }
+        certbot_email: { type: string }
+        certbot_found: { type: boolean }
+        nginx_version: { type: string }
+        managed_sites: { type: array, items: { type: string } }
+        last_reload_at: { type: string, format: date-time }
+        last_error: { type: string }
+        bootstrap_hint: { type: string, example: sudo bash installers/linux/setup-nginx-bridge.sh }
+    ProxyStatusDTO:
+      type: object
+      required: [caddy_running, caddy_route_count, nginx]
+      properties:
+        caddy_running: { type: boolean }
+        caddy_proxy_addr: { type: string }
+        caddy_route_count: { type: integer }
+        nginx: { $ref: '#/components/schemas/NginxStatusDTO' }
+    AddDomainRequest:
+      type: object
+      required: [app, hostname]
+      properties:
+        app: { type: string }
+        hostname: { type: string }
+        expose_mode: { type: string, enum: [cloudflare_tunnel, direct_https, nginx_https, local_only] }
+        local_only: { type: boolean, deprecated: true }
+    DomainDTO:
+      type: object
+      required: [id, app_id, hostname, expose_mode, tunnel_route_status, tls_verified, created_at, updated_at]
+      properties:
+        id: { type: string }
+        app_id: { type: string }
+        hostname: { type: string }
+        expose_mode: { type: string, enum: [cloudflare_tunnel, direct_https, nginx_https, local_only] }
+        dns_provider: { type: string }
+        public_ip: { type: string }
+        cloudflare_zone_id: { type: string }
+        cloudflare_record_id: { type: string }
+        tunnel_route_status: { type: string, enum: [pending, active, error, local_only] }
+        tls_verified: { type: boolean }
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ErrorResponse:
       type: object
       required: [code, message]
@@ -206,9 +267,57 @@ paths:
       responses:
         '200': { description: Domain list }
     post:
-      summary: Attach a custom domain to an app (cloudflare_tunnel, direct_https via GoDaddy/external DNS, or local_only)
+      summary: Attach a custom domain using cloudflare_tunnel, direct_https, nginx_https, or local_only
+      description: Nginx bridge failures retain the domain with error status for retry. A hostname collision with an existing external Nginx site returns 409 and removes the new binding, preserving DNS records so the existing site remains reachable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddDomainRequest' }
       responses:
-        '201': { description: Domain attached }
+        '201':
+          description: Domain attached; inspect last_error for retryable bridge failures
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DomainDTO' }
+        '400': { description: Invalid hostname or expose mode }
+        '409': { description: Integration disabled or hostname already served by another Nginx site }
+  /api/v1/proxy/status:
+    get:
+      summary: Inspect embedded Caddy and external Nginx bridge status
+      responses:
+        '200':
+          description: Current proxy status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProxyStatusDTO' }
+        '401': { description: Missing or invalid Bearer token }
+  /api/v1/proxy/nginx/setup:
+    post:
+      summary: Activate, disable, or configure the Linux Nginx bridge
+      description: Activation probes the helper before persisting. TLS changes reconcile existing sites in the background; per-domain failures are reported in domain last_error. Disabling with nginx_https domains is rejected and lists their hostnames.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NginxSetupRequest' }
+      responses:
+        '200':
+          description: Settings saved; any TLS reconciliation continues in the background
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NginxStatusDTO' }
+        '400':
+          description: Invalid TLS mode, email, or wildcard paths
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401': { description: Missing or invalid Bearer token }
+        '409':
+          description: Non-Linux host, unavailable bridge, failed probe, missing certbot, or active nginx_https domains prevent this operation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /api/v1/domains/{hostname}:
     delete:
       summary: Remove a domain route and its Orbix-managed Cloudflare or GoDaddy DNS record
