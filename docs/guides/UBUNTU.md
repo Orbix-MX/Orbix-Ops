@@ -205,7 +205,7 @@ orbix metrics mi-app
 ### Usar el Nginx existente del VPS (`nginx_https`)
 Si Nginx ya ocupa `:80`/`:443` (otros sitios, o el propio panel web), Orbix no levanta Caddy en esos puertos: genera un vhost por dominio que Nginx sirve y reenvía al edge interno de Caddy (`127.0.0.1:20180`). Los deploys blue-green no recargan Nginx.
 
-**1. Bootstrap único (SSH, como root).** Requiere `nginx` activo, `python3` y que `nginx -t` pase. Ejecútalo desde la carpeta extraída del tarball de Linux de la release (incluye `setup-nginx-bridge.sh` y `nginx-bridge/`; en el código fuente están en `installers/linux/`):
+**1. Bootstrap único (SSH, como root).** Requiere `nginx` activo, `python3` y que `nginx -t` pase. Ejecútalo desde la carpeta extraída del tarball de Linux de la release, tras verificarlo con `SHA256SUMS.txt` (incluye `setup-nginx-bridge.sh` y `nginx-bridge/`; en el código fuente están en `installers/linux/`). En versiones posteriores a v0.4.0-beta.1, el auto-update también deja el script y los archivos del puente en `/var/lib/orbix/updates/staged/<versión>/`, y el script los encuentra ahí. Esa carpeta pertenece al usuario `orbix`, así que ejecutarla como root tiene la misma confianza que el `install.sh` del auto-update; si sospechas que `orbixd` está comprometido, usa el tarball verificado.
 ```bash
 sudo bash setup-nginx-bridge.sh --dry-run
 ```

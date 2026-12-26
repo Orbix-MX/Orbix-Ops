@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +227,53 @@ func TestDownloadRejectsSHA256Mismatch(t *testing.T) {
 	entries, _ := os.ReadDir(dlDir)
 	if len(entries) != 0 {
 		t.Fatalf("expected failed download temp file to be removed, found %d entries", len(entries))
+	}
+}
+
+func TestStageTarGzIncludesNginxBridgeFiles(t *testing.T) {
+	root := "orbix-deploy-0.4.0-linux-amd64/"
+	tgzBytes := buildTestTarGz(t, map[string][]byte{
+		root + "orbixd":                                  []byte("elf-orbixd"),
+		root + "orbix":                                   []byte("elf-orbix"),
+		root + "install.sh":                              []byte("#!/usr/bin/env bash\n"),
+		root + "setup-nginx-bridge.sh":                   []byte("#!/usr/bin/env bash\n"),
+		root + "nginx-bridge/orbix-nginx-reload":         []byte("#!/usr/bin/env python3\n"),
+		root + "nginx-bridge/orbix-nginx-reload.path":    []byte("[Path]\n"),
+		root + "nginx-bridge/orbix-nginx-reload.service": []byte("[Service]\n"),
+		root + "nginx-bridge/tests/test_helper.py":       []byte("import unittest\n"),
+	})
+
+	updatesDir := t.TempDir()
+	archivePath := filepath.Join(updatesDir, "orbix-deploy-0.4.0-linux-amd64.tar.gz")
+	if err := os.WriteFile(archivePath, tgzBytes, 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	stagedDir, manifest, err := StageVerifiedArchive(archivePath, updatesDir, "0.4.0", sha256Of(tgzBytes))
+	if err != nil {
+		t.Fatalf("StageVerifiedArchive: %v", err)
+	}
+	if len(manifest.Binaries) != 2 {
+		t.Fatalf("bridge files must not count as binaries, got %v", manifest.Binaries)
+	}
+	for _, name := range []string{"setup-nginx-bridge.sh", "orbix-nginx-reload", "orbix-nginx-reload.path", "orbix-nginx-reload.service"} {
+		if _, err := os.Stat(filepath.Join(stagedDir, name)); err != nil {
+			t.Errorf("expected %s staged flat next to install.sh: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(stagedDir, "test_helper.py")); !os.IsNotExist(err) {
+		t.Errorf("helper tests must not be staged, stat err=%v", err)
+	}
+	if runtime.GOOS != "windows" {
+		for name, want := range map[string]os.FileMode{"setup-nginx-bridge.sh": 0o755, "orbix-nginx-reload": 0o755, "orbix-nginx-reload.path": 0o644} {
+			info, err := os.Stat(filepath.Join(stagedDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != want {
+				t.Errorf("%s mode = %o, want %o", name, got, want)
+			}
+		}
 	}
 }
 
