@@ -7,6 +7,26 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ---
 
+## [v0.3.1-beta.2] - 2026-12-25
+
+### Fixed
+- **Live Logs en el panel web**: las líneas de log no aparecían en el navegador. `orbixd` emite eventos SSE con nombre (`event: log`) y el bridge web solo escuchaba `onmessage`, que ignora eventos con nombre. Ahora el bridge escucha el evento `log`. `orbix-desktop` no estaba afectado.
+- **Deployments en tiempo real**: la vista **Deployments** y la pestaña de deployments del detalle de aplicación ya no requieren recargar. Se actualizan cada 3 s mientras hay un deployment activo y cada 10 s en reposo, incluidos deploys disparados por webhook. Aplica al panel web y a `orbix-desktop`.
+
+### Changed
+- `orbixd`: el endpoint `GET /api/v1/apps/{app}/logs?follow=true` envía `X-Accel-Buffering: no` para que proxies como Nginx no retengan el stream SSE. Detrás de Nginx sigue siendo recomendable `proxy_buffering off;` y un `proxy_read_timeout` amplio.
+
+### Impacto
+- `orbixd`: incluye el bundle web corregido y la nueva cabecera SSE.
+- `orbix` CLI: sin cambios.
+- `orbix-desktop`: actualización automática de deployments.
+- SQLite: sin migraciones nuevas.
+
+### Tests
+- Nuevo test de integración `TestWebServerLogStreamSSE` (historial y línea en vivo por SSE, con sesión web).
+
+---
+
 ## [v0.3.1-beta.1] - 2026-12-21
 
 ### Added
