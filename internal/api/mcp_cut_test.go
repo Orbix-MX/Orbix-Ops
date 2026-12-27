@@ -133,3 +133,47 @@ func TestMCPRedactsJSONPasswordWithApostrophe(t *testing.T) {
 		t.Fatalf("JSON password suffix leaks and contains matches it: %s", got.text)
 	}
 }
+
+type mcpStaleApps struct {
+	*mcpBackend
+	mu               sync.Mutex
+	lists            int
+	entered, release chan struct{}
+}
+
+func (a *mcpStaleApps) List(ctx context.Context) ([]core.Application, error) {
+	snapshot, err := a.mcpBackend.List(ctx)
+	a.mu.Lock()
+	a.lists++
+	n := a.lists
+	a.mu.Unlock()
+	if n == 2 {
+		close(a.entered)
+		<-a.release
+	}
+	return snapshot, err
+}
+
+// The last query may return data from before the flag was turned off.
+func TestMCPDisableDuringFinalListHidesTheApp(t *testing.T) {
+	env := newMCPEnv(t, nil)
+	apps := &mcpStaleApps{mcpBackend: env.mcpBackend, entered: make(chan struct{}), release: make(chan struct{})}
+	srv, err := api.NewMCPServer(api.MCPServerDeps{Verifier: env.mcpBackend, Sessions: env.sessions, Apps: apps, Deployments: env.mcpBackend, Logs: env.logs, Audit: env.mcpBackend, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	defer srv.StopCalls()
+	env.url = ts.URL + "/mcp"
+	cs := env.connect("tok-api1", mcpWithoutSessions)
+	result := make(chan toolReply, 1)
+	go func() { reply, _ := callTool(cs, "list_log_apps", args{}); result <- reply }()
+	<-apps.entered
+	env.setFlag("id-api", false)
+	close(apps.release)
+	got := <-result
+	if len(got.Apps) > 0 {
+		t.Fatalf("final snapshot still exposed a disabled app: %s", got.text)
+	}
+}

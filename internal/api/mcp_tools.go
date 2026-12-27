@@ -220,7 +220,12 @@ func (s *MCPServer) listLogApps(ctx context.Context, call *mcpCall, _ mcpListApp
 		return out, failure
 	}
 	infos := make(map[string]mcpAppInfo, len(apps))
+	appReads := make(map[string]context.Context, len(apps))
 	for _, app := range apps {
+		// Registered per app before the final query, so a disable is seen by one or the other.
+		appCtx, appDone := s.sessions.BeginRead(readCtx, call.sessionID, app.ID, false)
+		defer appDone()
+		appReads[app.ID] = appCtx
 		status, _, _ := s.deploys.ObservedState(app.ID)
 		info := mcpAppInfo{Name: app.Name, Status: string(status), Running: status == core.ProcessRunning}
 		deployments, err := s.deploys.ListDeployments(readCtx, app.ID, 1)
@@ -248,7 +253,7 @@ func (s *MCPServer) listLogApps(ctx context.Context, call *mcpCall, _ mcpListApp
 	}
 	var visible []mcpAppInfo
 	for _, app := range apps {
-		if info, ok := infos[app.ID]; ok {
+		if info, ok := infos[app.ID]; ok && appReads[app.ID].Err() == nil {
 			visible = append(visible, info)
 		}
 	}
