@@ -280,6 +280,21 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	jobWorker.Start(ctx)
 	updateSvc.Start(ctx)
 
+	// Opt-in MCP listener for AI agents. A nil verifier keeps it closed.
+	agentSessions := service.NewAgentSessionRegistry(nil)
+	var agentVerifier service.AgentTokenVerifier
+	mcpListener := startMCPListener(cfg.MCP, api.MCPServerDeps{
+		Verifier:    agentVerifier,
+		Sessions:    agentSessions,
+		Apps:        appSvc,
+		Deployments: deploySvc,
+		Logs:        logMgr,
+		Audit:       store,
+		Logger:      logger,
+	})
+	// Covers every return path and runs before the deferred db.Close, so pending audit is written.
+	defer stopMCPListener(mcpListener, logger)
+
 	adminAPI := api.NewAdminServer(api.AdminServerDeps{
 		AdminToken: token,
 		Apps:       appSvc,
@@ -360,11 +375,17 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		webListenAddr = webLn.Addr().String()
 	}
 
+	mcpListenAddr := "disabled"
+	if mcpListener != nil {
+		mcpListenAddr = mcpListener.Addr().String()
+	}
+
 	logger.Info("orbixd started",
 		slog.String("version", core.Version),
 		slog.String("admin_addr", ln.Addr().String()),
 		slog.String("webhook_addr", whLn.Addr().String()),
 		slog.String("web_addr", webListenAddr),
+		slog.String("mcp_addr", mcpListenAddr),
 		slog.String("caddy_proxy_addr", cfg.CaddyProxyAddr),
 		slog.String("data_dir", cfg.DataDir),
 		slog.String("db_path", cfg.DBPath()),
@@ -394,6 +415,7 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		logger.Info("shutdown signal received; stopping updater, worker, managed applications, proxy, tunnel, and HTTP listeners")
 		updateSvc.Stop()
 		jobWorker.Stop()
+		stopMCPListener(mcpListener, logger)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		procMgr.ShutdownAll(shutdownCtx)
@@ -408,6 +430,25 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return nil
 	case err := <-errCh:
 		return err
+	}
+}
+
+// startMCPListener starts the MCP endpoint when it is enabled. Any problem is logged and leaves only
+// this listener off: deployments and administration must not depend on agent access.
+func startMCPListener(cfg config.MCPConfig, deps api.MCPServerDeps) *api.MCPListener {
+	listener, err := api.StartMCPListener(cfg, deps)
+	if err != nil {
+		deps.Logger.Error("mcp listener not started", slog.String("error", err.Error()))
+		return nil
+	}
+	return listener
+}
+
+func stopMCPListener(listener *api.MCPListener, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := listener.Shutdown(ctx); err != nil {
+		logger.Warn("mcp listener did not stop cleanly", slog.String("error", err.Error()))
 	}
 }
 
