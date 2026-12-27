@@ -82,6 +82,7 @@ export interface ApplicationDTO {
   auto_deploy: boolean;
   keep_releases: number;
   is_draft?: boolean;
+  agent_log_access?: boolean;
   deploy_ready?: boolean;
   validation_errors?: ValidationIssueDTO[];
   created_at: string;
@@ -362,6 +363,66 @@ export interface UpdateApplyResponse {
   restart_issued: boolean;
 }
 
+export interface AgentTokenDTO {
+  id: string;
+  name: string;
+  scopes: string[];
+  all_apps: boolean;
+  apps: string[];
+  status: "active" | "expired" | "revoked" | string;
+  created_at: string;
+  expires_at: string;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+}
+
+export interface AgentTokenListResponse {
+  items: AgentTokenDTO[];
+  total: number;
+}
+
+export interface CreateAgentTokenRequest {
+  name: string;
+  apps: string[];
+  expires_in_days?: number;
+}
+
+export interface CreateAgentTokenResponse {
+  token: AgentTokenDTO;
+  plaintext: string;
+}
+
+export interface AgentSessionDTO {
+  id: string;
+  token_id: string;
+  token_name: string;
+  client_name: string;
+  client_version: string;
+  remote_addr: string;
+  connected: boolean;
+  connected_at: string;
+  last_activity_at: string;
+  calls_by_tool: Record<string, number>;
+  apps_read: string[];
+  open_follows: number;
+}
+
+export interface AgentActivityDTO {
+  token_id: string;
+  token_name: string;
+  calls: number;
+  entries: number;
+  apps: string[];
+  last_activity_at: string;
+}
+
+export interface AgentSessionListResponse {
+  mcp_enabled: boolean;
+  items: AgentSessionDTO[];
+  connected_count: number;
+  activity: AgentActivityDTO[];
+}
+
 interface WailsDesktopApp {
   GetConnectionInfo(): Promise<ConnectionInfo>;
   Reconnect(dataDir: string, adminAddr: string): Promise<ConnectionInfo>;
@@ -403,6 +464,12 @@ interface WailsDesktopApp {
   TailLogs(idOrName: string, tail: number): Promise<{ app_id: string; items: LogEntryDTO[] }>;
   StartLogStream(idOrName: string, tail: number): Promise<void>;
   StopLogStream(): Promise<void>;
+  SetAgentLogAccess(idOrName: string, enabled: boolean): Promise<ApplicationDTO>;
+  ListAgentTokens(): Promise<AgentTokenListResponse>;
+  CreateAgentToken(req: CreateAgentTokenRequest): Promise<CreateAgentTokenResponse>;
+  RevokeAgentToken(tokenID: string): Promise<void>;
+  ListAgentSessions(): Promise<AgentSessionListResponse>;
+  DisconnectAgentSession(sessionID: string): Promise<void>;
   GetDesktopBuildInfo(): Promise<DesktopBuildInfo>;
   GetUpdateStatus(): Promise<UpdateStatusDTO>;
   CheckForUpdates(): Promise<UpdateStatusDTO>;
@@ -713,6 +780,24 @@ const webBridge: WailsDesktopApp = {
       webLogSource.close();
       webLogSource = null;
     }
+  },
+  SetAgentLogAccess(idOrName: string, enabled: boolean): Promise<ApplicationDTO> {
+    return webFetchJSON("PUT", `/api/v1/apps/${enc(idOrName)}/agent-log-access`, { enabled });
+  },
+  ListAgentTokens(): Promise<AgentTokenListResponse> {
+    return webFetchJSON("GET", "/api/v1/agent-tokens");
+  },
+  CreateAgentToken(req: CreateAgentTokenRequest): Promise<CreateAgentTokenResponse> {
+    return webFetchJSON("POST", "/api/v1/agent-tokens", req);
+  },
+  RevokeAgentToken(tokenID: string): Promise<void> {
+    return webFetchJSON("DELETE", `/api/v1/agent-tokens/${enc(tokenID)}`);
+  },
+  ListAgentSessions(): Promise<AgentSessionListResponse> {
+    return webFetchJSON("GET", "/api/v1/agent-sessions");
+  },
+  DisconnectAgentSession(sessionID: string): Promise<void> {
+    return webFetchJSON("DELETE", `/api/v1/agent-sessions/${enc(sessionID)}`);
   },
   async GetDesktopBuildInfo(): Promise<DesktopBuildInfo> {
     return {

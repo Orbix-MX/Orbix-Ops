@@ -31,9 +31,10 @@ type AuditRecorder interface {
 }
 
 type ApplicationService struct {
-	repo   AppRepository
-	audit  AuditRecorder
-	logger *slog.Logger
+	repo     AppRepository
+	audit    AuditRecorder
+	logger   *slog.Logger
+	notifier AgentAccessNotifier
 }
 
 func NewApplicationService(repo AppRepository, audit AuditRecorder, logger *slog.Logger) *ApplicationService {
@@ -64,6 +65,7 @@ func (s *ApplicationService) ValidateForDeploy(app core.Application) []core.Vali
 
 func (s *ApplicationService) Create(ctx context.Context, actor string, app core.Application) (core.Application, error) {
 	now := time.Now().UTC()
+	app.AgentLogAccess = false
 	app.ID = uuid.NewString()
 	app.CreatedAt = now
 	app.UpdatedAt = now
@@ -251,6 +253,9 @@ func (s *ApplicationService) Delete(ctx context.Context, actor, idOrName string)
 		s.recordAudit(ctx, actor, "application.delete", "application", existing.ID, core.AuditFailure, map[string]any{"error": err.Error()})
 		return err
 	}
+	if s.notifier != nil {
+		s.notifier.AgentLogAccessDisabled(existing.ID)
+	}
 	s.recordAudit(ctx, actor, "application.delete", "application", existing.ID, core.AuditSuccess, map[string]any{"name": existing.Name})
 	return nil
 }
@@ -289,4 +294,38 @@ func (s *ApplicationService) recordAudit(ctx context.Context, actor, action, res
 	}); err != nil {
 		s.logger.Warn("failed to record audit event", slog.String("action", action), slog.String("error", fmt.Sprint(err)))
 	}
+}
+
+// SetAgentAccessNotifier wires immediate cancellation of withdrawn agent access.
+func (s *ApplicationService) SetAgentAccessNotifier(n AgentAccessNotifier) { s.notifier = n }
+
+func (s *ApplicationService) SetAgentLogAccess(ctx context.Context, actor, idOrName string, enabled bool) (core.Application, error) {
+	app, err := s.Get(ctx, idOrName)
+	if err != nil {
+		return core.Application{}, err
+	}
+	repo, ok := s.repo.(interface {
+		SetAgentLogAccess(context.Context, string, bool) (core.Application, error)
+	})
+	if !ok {
+		return core.Application{}, fmt.Errorf("agent log access storage unavailable")
+	}
+	updated, err := repo.SetAgentLogAccess(ctx, app.ID, enabled)
+	if err != nil {
+		return core.Application{}, err
+	}
+	action := core.AuditActionAgentLogAccessEnable
+	if !enabled {
+		action = core.AuditActionAgentLogAccessDisable
+	}
+	s.recordAudit(ctx, actor, action, "application", app.ID, core.AuditSuccess, map[string]any{"enabled": enabled})
+	if !enabled && s.notifier != nil {
+		s.notifier.AgentLogAccessDisabled(app.ID)
+	}
+	return updated, nil
+}
+
+// RecordAgentDisconnect records an administrative disconnect without credential data.
+func (s *ApplicationService) RecordAgentDisconnect(ctx context.Context, actor, id string) {
+	s.recordAudit(ctx, actor, core.AuditActionAgentDisconnect, "agent_session", id, core.AuditSuccess, nil)
 }

@@ -12,6 +12,14 @@ components:
     BearerAuth:
       type: http
       scheme: bearer
+    WebSession:
+      type: apiKey
+      in: cookie
+      name: orbix_session
+    WebCSRF:
+      type: apiKey
+      in: header
+      name: X-Orbix-CSRF
   schemas:
     NginxSetupRequest:
       type: object
@@ -125,6 +133,7 @@ components:
         active_deployment_id: { type: string }
         auto_deploy: { type: boolean }
         keep_releases: { type: integer }
+        agent_log_access: { type: boolean, default: false, description: Whether agent tokens may read this application logs }
         is_draft: { type: boolean, description: True when saved as a draft allowing incomplete configuration }
         deploy_ready: { type: boolean, description: True only when all domain and host prerequisites pass validation }
         validation_errors:
@@ -136,6 +145,79 @@ components:
               message: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    AgentLogAccessRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    AgentToken:
+      type: object
+      required: [id, name, scopes, all_apps, apps, status, created_at, expires_at]
+      description: Public metadata only. Never includes the credential or its hash.
+      properties:
+        id: { type: string, pattern: '^[a-z0-9]{8}$' }
+        name: { type: string }
+        scopes: { type: array, items: { type: string, enum: ['logs:read'] } }
+        all_apps: { type: boolean }
+        apps: { type: array, items: { type: string }, description: Application names or IDs of deleted apps; empty when all_apps is true }
+        status: { type: string, enum: [active, expired, revoked] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+    CreateAgentTokenRequest:
+      type: object
+      required: [name, apps]
+      properties:
+        name: { type: string, minLength: 1, description: Unique among non-revoked tokens }
+        apps: { type: array, minItems: 1, items: { type: string }, description: Application names or IDs; wildcard * is only accepted alone }
+        expires_in_days: { type: integer, minimum: 0, maximum: 365, default: 90, description: Zero uses the 90 day default; no eternal tokens }
+    CreateAgentTokenResponse:
+      type: object
+      required: [token, plaintext]
+      properties:
+        token: { $ref: '#/components/schemas/AgentToken' }
+        plaintext: { type: string, pattern: '^orbx_agt_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$', description: Shown once; save securely }
+    AgentTokenListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AgentToken' } }
+        total: { type: integer }
+    AgentSession:
+      type: object
+      required: [id, token_id, token_name, client_name, client_version, remote_addr, connected, connected_at, last_activity_at, calls_by_tool, apps_read, open_follows]
+      properties:
+        id: { type: string, description: Server-assigned activity record ID; also supports sessionless MCP clients }
+        token_id: { type: string }
+        token_name: { type: string }
+        client_name: { type: string, description: Empty for unidentified clients }
+        client_version: { type: string }
+        remote_addr: { type: string }
+        connected: { type: boolean }
+        connected_at: { type: string, format: date-time }
+        last_activity_at: { type: string, format: date-time }
+        calls_by_tool: { type: object, additionalProperties: { type: integer } }
+        apps_read: { type: array, items: { type: string } }
+        open_follows: { type: integer }
+    AgentActivity:
+      type: object
+      required: [token_id, token_name, calls, entries, apps, last_activity_at]
+      properties:
+        token_id: { type: string }
+        token_name: { type: string }
+        calls: { type: integer }
+        entries: { type: integer }
+        apps: { type: array, items: { type: string } }
+        last_activity_at: { type: string, format: date-time }
+    AgentSessionListResponse:
+      type: object
+      required: [mcp_enabled, items, connected_count, activity]
+      properties:
+        mcp_enabled: { type: boolean }
+        items: { type: array, items: { $ref: '#/components/schemas/AgentSession' } }
+        connected_count: { type: integer }
+        activity: { type: array, description: Audited reads over the last 24 hours aggregated by token, items: { $ref: '#/components/schemas/AgentActivity' } }
 paths:
   /api/v1/system/health:
     get:
@@ -403,3 +485,110 @@ paths:
       responses:
         '200': { description: Update applied or staged }
         '202': { description: Update applied and daemon restart scheduled }
+  /api/v1/apps/{idOrName}/agent-log-access:
+    parameters:
+      - { name: idOrName, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Enable or disable agent log access for one application
+      description: Disabling cancels open agent reads immediately; human admin log access is unaffected.
+      security:
+        - BearerAuth: []
+        - WebSession: []
+          WebCSRF: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentLogAccessRequest' }
+      responses:
+        '200':
+          description: Updated application
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '400': { description: Missing or invalid enabled field }
+        '401': { description: Admin authentication required }
+        '403': { description: Invalid Web UI CSRF token }
+        '404': { description: Application not found }
+  /api/v1/agent-tokens:
+    get:
+      summary: List agent tokens without credentials
+      security:
+        - BearerAuth: []
+        - WebSession: []
+      responses:
+        '200':
+          description: Token metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentTokenListResponse' }
+        '401': { description: Admin authentication required }
+        '503': { description: Agent token service unavailable }
+    post:
+      summary: Issue an expiring read-only agent token
+      security:
+        - BearerAuth: []
+        - WebSession: []
+          WebCSRF: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAgentTokenRequest' }
+      responses:
+        '201':
+          description: Token credential returned exactly once
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateAgentTokenResponse' }
+        '400': { description: Invalid name, applications, or expiration }
+        '401': { description: Admin authentication required }
+        '403': { description: Invalid Web UI CSRF token }
+        '409': { description: A non-revoked token already uses that name }
+        '503': { description: Agent token service unavailable }
+  /api/v1/agent-tokens/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Revoke an agent token and cancel its open reads
+      security:
+        - BearerAuth: []
+        - WebSession: []
+          WebCSRF: []
+      responses:
+        '204': { description: Revoked; repeated revocation is safe }
+        '401': { description: Admin authentication required }
+        '403': { description: Invalid Web UI CSRF token }
+        '404': { description: Token not found }
+        '503': { description: Agent token service unavailable }
+  /api/v1/agent-sessions:
+    get:
+      summary: List agent connections and 24-hour read activity
+      description: When MCP is disabled, mcp_enabled is false and items is empty; activity is still included. Lists are never null.
+      security:
+        - BearerAuth: []
+        - WebSession: []
+      responses:
+        '200':
+          description: Agent activity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentSessionListResponse' }
+        '401': { description: Admin authentication required }
+  /api/v1/agent-sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Disconnect open agent calls and audit the action
+      description: Disconnecting does not prevent the agent from calling again; revoke its token to prevent new calls.
+      security:
+        - BearerAuth: []
+        - WebSession: []
+          WebCSRF: []
+      responses:
+        '204': { description: Disconnected }
+        '401': { description: Admin authentication required }
+        '403': { description: Invalid Web UI CSRF token }
+        '404': { description: Activity record not found or MCP disabled }

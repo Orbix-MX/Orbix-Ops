@@ -9,6 +9,8 @@ export function CancelDeployment(arg1:string):Promise<contracts.DeploymentDTO>;
 
 export function ConfigureWebhook(arg1:string,arg2:contracts.ConfigureWebhookRequest):Promise<contracts.ConfigureWebhookResponse>;
 
+export function CreateAgentToken(arg1:contracts.CreateAgentTokenRequest):Promise<contracts.CreateAgentTokenResponse>;
+
 export function CreateApp(arg1:contracts.CreateApplicationRequest):Promise<contracts.ApplicationDTO>;
 
 export function DeleteApp(arg1:string):Promise<void>;
@@ -18,6 +20,8 @@ export function DeleteAppGitToken(arg1:string):Promise<void>;
 export function DeleteEnv(arg1:string,arg2:string):Promise<void>;
 
 export function DeployApp(arg1:string):Promise<contracts.DeploymentDTO>;
+
+export function DisconnectAgentSession(arg1:string):Promise<void>;
 
 export function GetApp(arg1:string):Promise<contracts.ApplicationDTO>;
 
@@ -39,6 +43,10 @@ export function GetTunnelStatus():Promise<contracts.TunnelStatusDTO>;
 
 export function GetWebhookStatus(arg1:string):Promise<contracts.WebhookStatusResponse>;
 
+export function ListAgentSessions():Promise<contracts.AgentSessionListResponse>;
+
+export function ListAgentTokens():Promise<contracts.AgentTokenListResponse>;
+
 export function ListApps():Promise<contracts.ApplicationListResponse>;
 
 export function ListDeployments(arg1:string,arg2:number):Promise<contracts.DeploymentListResponse>;
@@ -55,7 +63,11 @@ export function RemoveDomain(arg1:string):Promise<void>;
 
 export function RestartApp(arg1:string):Promise<contracts.ProcessInstanceDTO>;
 
+export function RevokeAgentToken(arg1:string):Promise<void>;
+
 export function RollbackApp(arg1:string,arg2:string):Promise<contracts.DeploymentDTO>;
+
+export function SetAgentLogAccess(arg1:string,arg2:boolean):Promise<contracts.ApplicationDTO>;
 
 export function SetAppGitToken(arg1:string,arg2:string):Promise<contracts.GitTokenStatusResponse>;
 
