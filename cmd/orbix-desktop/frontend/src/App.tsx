@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity,
+  Bot,
   Box,
   Download,
   Globe,
@@ -16,6 +17,7 @@ import {
   Terminal,
 } from "lucide-react";
 import {
+  AgentSessionListResponse,
   ApplicationDTO,
   ConnectionInfo,
   DesktopBuildInfo,
@@ -37,6 +39,7 @@ import { Badge, Button } from "./components/ui";
 import { ApplicationsView, DashboardView, NewAppWizardView } from "./views/DashboardAndApps";
 import { AppDetailView, DeploymentsView, LogsView } from "./views/AppDetailAndDeployments";
 import { DomainsView, EnvSecretsView, MonitoringView, RuntimesView, SettingsView } from "./views/InfraAndSettings";
+import { ConnectedAgentsView } from "./views/ConnectedAgentsView";
 import { LoginView } from "./views/LoginView";
 
 type Screen =
@@ -46,6 +49,7 @@ type Screen =
   | "app-detail"
   | "deployments"
   | "logs"
+  | "agents"
   | "domains"
   | "env"
   | "runtimes"
@@ -67,6 +71,7 @@ export default function App() {
   const [godaddy, setGodaddy] = useState<GoDaddyStatusDTO | null>(null);
   const [proxyStatus, setProxyStatus] = useState<ProxyStatusDTO | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeInfoDTO[]>([]);
+  const [agentSessions, setAgentSessions] = useState<AgentSessionListResponse | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusDTO | null>(null);
   const [desktopBuild, setDesktopBuild] = useState<DesktopBuildInfo | null>(null);
   const [dismissedUpdateBanner, setDismissedUpdateBanner] = useState(false);
@@ -91,7 +96,7 @@ export default function App() {
       setConn(c);
       if (!c.connected) return;
 
-      const [sys, appRes, domRes, tun, gd, proxy, rts, upd, deskBuild] = await Promise.all([
+      const [sys, appRes, domRes, tun, gd, proxy, rts, upd, deskBuild, agentSess] = await Promise.all([
         api.GetSystemInfo(),
         api.ListApps(),
         api.ListDomains(""),
@@ -101,6 +106,7 @@ export default function App() {
         api.ListRuntimes(),
         api.GetUpdateStatus().catch(() => null),
         api.GetDesktopBuildInfo().catch(() => null),
+        api.ListAgentSessions().catch(() => null),
       ]);
       setSysInfo(sys);
       setApps(appRes.items || []);
@@ -111,6 +117,7 @@ export default function App() {
       setRuntimes(rts.items || []);
       setUpdateStatus(upd);
       setDesktopBuild(deskBuild);
+      setAgentSessions(agentSess);
 
       if (selectedApp) {
         const fresh = (appRes.items || []).find((a) => a.id === selectedApp.id);
@@ -160,6 +167,18 @@ export default function App() {
     }, 60);
   };
 
+  const openAgentTokensSettings = () => {
+    setScreen("settings");
+    setTimeout(() => {
+      document.getElementById("agent-tokens-settings")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
+
+  const handleAppUpdated = (updated: ApplicationDTO) => {
+    setApps((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    setSelectedApp((prev) => (prev && prev.id === updated.id ? updated : prev));
+  };
+
   const handleWebLogout = async () => {
     await logoutWeb();
     setWebSession(null);
@@ -167,6 +186,7 @@ export default function App() {
     setSysInfo(null);
     setApps([]);
     setDomains([]);
+    setAgentSessions(null);
     setSelectedApp(null);
     setSessionNotice("Signed out.");
   };
@@ -174,19 +194,52 @@ export default function App() {
   useEffect(() => {
     if (!conn?.connected || (screen !== "dashboard" && screen !== "apps")) return;
     let active = true;
-    const pollApps = async () => {
+    let inFlight = false;
+    let timer: number | null = null;
+
+    const schedule = () => {
+      if (!active || document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => {
+        void pollDashboard();
+      }, 5000);
+    };
+
+    const pollDashboard = async () => {
+      if (!active || inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
       try {
-        const appRes = await getBridge().ListApps();
+        const api = getBridge();
+        const appRes = await api.ListApps();
         if (!active) return;
         setApps(appRes.items || []);
+        if (screen === "dashboard") {
+          const sess = await api.ListAgentSessions().catch(() => null);
+          if (!active) return;
+          if (sess) setAgentSessions(sess);
+        }
       } catch {
         // ignore transient poll errors
+      } finally {
+        inFlight = false;
+        schedule();
       }
     };
-    const timer = setInterval(pollApps, 5000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void pollDashboard();
+      } else if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    schedule();
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [conn?.connected, screen]);
 
@@ -196,6 +249,7 @@ export default function App() {
     { id: "wizard", label: "New App Wizard", icon: PlusCircle },
     { id: "deployments", label: "Deployments", icon: Rocket },
     { id: "logs", label: "Live Logs", icon: Terminal },
+    { id: "agents", label: "Agentes conectados", icon: Bot },
     { id: "domains", label: "Domains", icon: Globe },
     { id: "env", label: "Env & Secrets", icon: KeyRound },
     { id: "runtimes", label: "Runtimes", icon: Layers },
@@ -282,14 +336,27 @@ export default function App() {
                   if (item.id === "wizard") setEditingDraft(null);
                   setScreen(item.id);
                 }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                   active
                     ? "bg-indigo-600 text-white"
                     : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                {item.label}
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.id === "agents" && agentSessions && agentSessions.connected_count > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                    }`}
+                  >
+                    {agentSessions.connected_count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -391,6 +458,7 @@ export default function App() {
             domains={domains}
             tunnel={tunnel}
             proxyStatus={proxyStatus}
+            agentSessions={agentSessions}
             onSelectApp={(a) => {
               setSelectedApp(a);
               setScreen("app-detail");
@@ -399,6 +467,7 @@ export default function App() {
               setEditingDraft(null);
               setScreen("wizard");
             }}
+            onOpenAgents={() => setScreen("agents")}
             onRefresh={refreshAll}
           />
         )}
@@ -458,12 +527,23 @@ export default function App() {
               setScreen("wizard");
             }}
             onRefreshApps={refreshAll}
+            onAppUpdated={handleAppUpdated}
             notify={notify}
           />
         )}
 
         {screen === "deployments" && <DeploymentsView apps={apps} notify={notify} />}
-        {screen === "logs" && <LogsView apps={apps} notify={notify} />}
+        {screen === "logs" && (
+          <LogsView apps={apps} notify={notify} onAppUpdated={handleAppUpdated} />
+        )}
+        {screen === "agents" && (
+          <ConnectedAgentsView
+            connected={Boolean(conn?.connected)}
+            onSessionsUpdate={setAgentSessions}
+            onOpenTokenSettings={openAgentTokensSettings}
+            notify={notify}
+          />
+        )}
         {screen === "domains" && (
           <DomainsView
             apps={apps}
@@ -484,6 +564,7 @@ export default function App() {
         {screen === "settings" && (
           <SettingsView
             conn={conn}
+            apps={apps}
             tunnel={tunnel}
             godaddy={godaddy}
             proxyStatus={proxyStatus}
