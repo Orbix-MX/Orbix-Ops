@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -679,28 +680,83 @@ func (s *NetworkService) SyncCaddyRoutes(ctx context.Context) error {
 	return s.caddyMgr.ApplyRoutes(ctx, routes)
 }
 
+// settingWebhookIngressHosts persists the public hostnames that expose /webhooks/* so the
+// Caddy ingress routes survive daemon restarts. Value: JSON array of normalized hostnames.
+const settingWebhookIngressHosts = "webhook_ingress_hostnames"
+
 // SetWebhookIngressRoute exposes ONLY /webhooks/* on Caddy routed strictly to the
 // isolated Webhook Ingress loopback listener (never the Admin API, per ADR-0003).
+// The hostname is persisted and added to any previously configured ones (several apps or
+// hostnames can share the single webhook listener; the app is selected by URL path).
 func (s *NetworkService) SetWebhookIngressRoute(ctx context.Context, hostname, webhookUpstream string) error {
-	s.mu.Lock()
-	filtered := make([]caddy.Route, 0, len(s.extraRoutes)+1)
-	for _, r := range s.extraRoutes {
-		if r.PathPrefix != "/webhooks/*" {
-			filtered = append(filtered, r)
+	hosts, err := s.loadWebhookIngressHosts(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(hosts, hostname) {
+		hosts = append(hosts, hostname)
+		raw, err := json.Marshal(hosts)
+		if err != nil {
+			return fmt.Errorf("encode webhook ingress hostnames: %w", err)
+		}
+		if err := s.repo.UpsertSystemSetting(ctx, settingWebhookIngressHosts, string(raw), time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return fmt.Errorf("persist webhook ingress hostnames: %w", err)
 		}
 	}
-	filtered = append(filtered, caddy.Route{
-		Hostname:   hostname,
-		PathPrefix: "/webhooks/*",
-		Upstream:   webhookUpstream,
-	})
-	s.extraRoutes = filtered
-	s.mu.Unlock()
+	s.setWebhookExtraRoutes(hosts, webhookUpstream)
 
 	if s.caddyMgr == nil {
 		return nil
 	}
 	return s.SyncCaddyRoutes(ctx)
+}
+
+// RestoreWebhookIngressRoutes reloads persisted webhook hostnames into the in-memory route
+// table. Call on boot before the first SyncCaddyRoutes; it does not sync Caddy itself.
+func (s *NetworkService) RestoreWebhookIngressRoutes(ctx context.Context, webhookUpstream string) error {
+	hosts, err := s.loadWebhookIngressHosts(ctx)
+	if err != nil {
+		return err
+	}
+	s.setWebhookExtraRoutes(hosts, webhookUpstream)
+	return nil
+}
+
+func (s *NetworkService) loadWebhookIngressHosts(ctx context.Context) ([]string, error) {
+	raw, err := s.repo.GetSystemSetting(ctx, settingWebhookIngressHosts)
+	if err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("load webhook ingress hostnames: %w", err)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var hosts []string
+	if err := json.Unmarshal([]byte(raw), &hosts); err != nil {
+		return nil, fmt.Errorf("decode webhook ingress hostnames: %w", err)
+	}
+	return hosts, nil
+}
+
+func (s *NetworkService) setWebhookExtraRoutes(hosts []string, webhookUpstream string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	filtered := make([]caddy.Route, 0, len(s.extraRoutes)+len(hosts))
+	for _, r := range s.extraRoutes {
+		if r.PathPrefix != "/webhooks/*" {
+			filtered = append(filtered, r)
+		}
+	}
+	for _, h := range hosts {
+		filtered = append(filtered, caddy.Route{
+			Hostname:   h,
+			PathPrefix: "/webhooks/*",
+			Upstream:   webhookUpstream,
+		})
+	}
+	s.extraRoutes = filtered
 }
 
 func (s *NetworkService) syncTunnelIngress(ctx context.Context, cf *cloudflare.Client, accountID, tunnelID string) error {
