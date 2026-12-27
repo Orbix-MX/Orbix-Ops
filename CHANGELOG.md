@@ -5,6 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+### Fixed
+- **La ruta pública de webhooks sobrevive al reinicio de `orbixd`**: el hostname de
+  `orbix webhook configure --hostname` (ruta `/webhooks/*` en Caddy hacia el listener aislado)
+  vivía solo en memoria y se perdía al reiniciar el daemon o el servicio, de modo que GitHub y
+  Azure recibían 404 hasta volver a configurar. Ahora se guarda en `system_settings`
+  (`webhook_ingress_hostnames`) y se restaura en el arranque antes del primer sync de Caddy.
+- **Varios hostnames de webhook a la vez**: configurar un hostname nuevo ya no reemplaza el
+  anterior; todos apuntan al mismo listener y la app se distingue por la ruta
+  `/webhooks/{github|azure}/<app_id>`. Sin migración de SQLite.
+
 ---
 
 ## [v0.4.0-beta.3] - 2026-12-26

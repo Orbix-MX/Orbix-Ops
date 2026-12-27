@@ -254,6 +254,11 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Logger:  logger,
 	})
 
+	// Restore persisted /webhooks/* ingress hostnames before the first Caddy sync below.
+	if err := networkSvc.RestoreWebhookIngressRoutes(ctx, cfg.WebhookAddr); err != nil {
+		logger.Warn("failed to restore webhook ingress routes", slog.String("error", err.Error()))
+	}
+
 	// Reconcile state and recover persistent apps, proxy routes, and tunnel on boot.
 	// StartBootRecovery reconciles SQLite synchronously and runs app recovery with retry backoff
 	// asynchronously so the Admin API becomes reachable immediately after OS reboot.
