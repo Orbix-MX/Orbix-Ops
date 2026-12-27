@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -141,6 +142,7 @@ func newWebhookCmd(opts *cliOptions) *cobra.Command {
 		secret     string
 		autoDeploy bool
 		hostname   string
+		watchPaths []string
 	)
 	configureCmd := &cobra.Command{
 		Use:   "configure <app>",
@@ -154,11 +156,15 @@ func newWebhookCmd(opts *cliOptions) *cobra.Command {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
-			res, err := cli.ConfigureWebhook(ctx, args[0], contracts.ConfigureWebhookRequest{
+			req := contracts.ConfigureWebhookRequest{
 				Secret:          secret,
 				AutoDeploy:      autoDeploy,
 				WebhookHostname: hostname,
-			})
+			}
+			if cmd.Flags().Changed("paths") {
+				req.WatchPaths = &watchPaths
+			}
+			res, err := cli.ConfigureWebhook(ctx, args[0], req)
 			if err != nil {
 				return err
 			}
@@ -173,13 +179,15 @@ func newWebhookCmd(opts *cliOptions) *cobra.Command {
 				fmt.Printf("  Azure URL:   https://%s%s\n", res.WebhookHostname, res.AzureEndpointPath)
 			}
 			fmt.Printf("  Auto Deploy: %v\n", res.AutoDeploy)
-			fmt.Printf("  Secret:      %s (save in GitHub HMAC Secret OR Azure Service Hooks Basic Password / X-Orbix-Webhook-Token; shown once)\n", res.WebhookSecret)
+			fmt.Printf("  Watch Paths: %s\n", formatWatchPaths(res.WatchPaths))
+			fmt.Printf("  Secret:     %s (save in GitHub HMAC Secret OR Azure Service Hooks Basic Password / X-Orbix-Webhook-Token; shown once)\n", res.WebhookSecret)
 			return nil
 		},
 	}
 	configureCmd.Flags().StringVar(&secret, "secret", "", "Custom webhook HMAC secret (auto-generated if omitted)")
 	configureCmd.Flags().BoolVar(&autoDeploy, "auto-deploy", true, "Enable automatic deployments on matching branch push")
 	configureCmd.Flags().StringVar(&hostname, "hostname", "", "Optional public hostname to expose /webhooks/* via Caddy")
+	configureCmd.Flags().StringSliceVar(&watchPaths, "paths", nil, "Only deploy GitHub pushes touching these repo paths (e.g. 'api/**,pnpm-lock.yaml'); pass --paths= to clear")
 
 	statusCmd := &cobra.Command{
 		Use:   "status <app>",
@@ -205,6 +213,7 @@ func newWebhookCmd(opts *cliOptions) *cobra.Command {
 			fmt.Printf("  Auto Deploy: %v\n", st.AutoDeploy)
 			fmt.Printf("  GitHub Path: %s\n", st.EndpointPath)
 			fmt.Printf("  Azure Path:  %s\n", st.AzureEndpointPath)
+			fmt.Printf("  Watch Paths: %s\n", formatWatchPaths(st.WatchPaths))
 			if len(st.RecentEvents) > 0 {
 				fmt.Println("\nRecent Deliveries:")
 				w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -219,8 +228,53 @@ func newWebhookCmd(opts *cliOptions) *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(configureCmd, statusCmd)
+	var clearPaths bool
+	pathsCmd := &cobra.Command{
+		Use:   "paths <app> [pattern...]",
+		Short: "Set the GitHub push path filter (monorepos) without rotating the webhook secret",
+		Long: "Only GitHub pushes that touch at least one matching file trigger a deploy.\n" +
+			"Patterns are repo-relative: 'dir/**' (recursive), 'file.json', 'dir/*.ts'.\n" +
+			"Pushes whose changed-file list may be incomplete (new branch, 20+ commits) always deploy.\n" +
+			"Azure DevOps pushes are not path-filtered.",
+		Example: "  orbix webhook paths recolecta-api 'Recolecta-Server/**' pnpm-lock.yaml\n  orbix webhook paths recolecta-api --clear",
+		Args:    cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			patterns := args[1:]
+			if clearPaths && len(patterns) > 0 {
+				return fmt.Errorf("--clear cannot be combined with patterns")
+			}
+			if !clearPaths && len(patterns) == 0 {
+				return fmt.Errorf("provide at least one pattern, or --clear to deploy on every push")
+			}
+			cli, _, err := opts.newClient()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			res, err := cli.SetWebhookWatchPaths(ctx, args[0], contracts.SetWebhookWatchPathsRequest{WatchPaths: patterns})
+			if err != nil {
+				return err
+			}
+			if opts.jsonOutput {
+				return writeOutputJSON(res)
+			}
+			fmt.Printf("Watch paths for %q: %s\n", res.AppName, formatWatchPaths(res.WatchPaths))
+			return nil
+		},
+	}
+	pathsCmd.Flags().BoolVar(&clearPaths, "clear", false, "Remove the path filter (deploy on every push to the branch)")
+
+	cmd.AddCommand(configureCmd, statusCmd, pathsCmd)
 	return cmd
+}
+
+func formatWatchPaths(paths []string) string {
+	if len(paths) == 0 {
+		return "(all paths)"
+	}
+	return strings.Join(paths, ", ")
 }
 
 func newRuntimesCmd(opts *cliOptions) *cobra.Command {

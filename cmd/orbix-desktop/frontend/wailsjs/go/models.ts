@@ -144,16 +144,18 @@ export namespace contracts {
 	    secret?: string;
 	    auto_deploy: boolean;
 	    webhook_hostname?: string;
-	
+	    watch_paths?: string[];
+
 	    static createFrom(source: any = {}) {
 	        return new ConfigureWebhookRequest(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.secret = source["secret"];
 	        this.auto_deploy = source["auto_deploy"];
 	        this.webhook_hostname = source["webhook_hostname"];
+	        this.watch_paths = source["watch_paths"];
 	    }
 	}
 	export class ConfigureWebhookResponse {
@@ -165,11 +167,12 @@ export namespace contracts {
 	    azure_endpoint_path: string;
 	    webhook_secret: string;
 	    webhook_hostname?: string;
-	
+	    watch_paths: string[];
+
 	    static createFrom(source: any = {}) {
 	        return new ConfigureWebhookResponse(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.app_id = source["app_id"];
@@ -180,6 +183,7 @@ export namespace contracts {
 	        this.azure_endpoint_path = source["azure_endpoint_path"];
 	        this.webhook_secret = source["webhook_secret"];
 	        this.webhook_hostname = source["webhook_hostname"];
+	        this.watch_paths = source["watch_paths"];
 	    }
 	}
 	export class CreateApplicationRequest {
@@ -1112,6 +1116,34 @@ export namespace contracts {
 		    return a;
 		}
 	}
+	export class SetWebhookWatchPathsRequest {
+	    watch_paths: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new SetWebhookWatchPathsRequest(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.watch_paths = source["watch_paths"];
+	    }
+	}
+	export class WebhookWatchPathsResponse {
+	    app_id: string;
+	    app_name: string;
+	    watch_paths: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new WebhookWatchPathsResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.app_id = source["app_id"];
+	        this.app_name = source["app_name"];
+	        this.watch_paths = source["watch_paths"];
+	    }
+	}
 	export class WebhookStatusResponse {
 	    app_id: string;
 	    app_name: string;
@@ -1119,6 +1151,7 @@ export namespace contracts {
 	    auto_deploy: boolean;
 	    endpoint_path: string;
 	    azure_endpoint_path: string;
+	    watch_paths: string[];
 	    recent_events: WebhookEventDTO[];
 	
 	    static createFrom(source: any = {}) {
@@ -1133,6 +1166,7 @@ export namespace contracts {
 	        this.auto_deploy = source["auto_deploy"];
 	        this.endpoint_path = source["endpoint_path"];
 	        this.azure_endpoint_path = source["azure_endpoint_path"];
+	        this.watch_paths = source["watch_paths"];
 	        this.recent_events = this.convertValues(source["recent_events"], WebhookEventDTO);
 	    }
 	

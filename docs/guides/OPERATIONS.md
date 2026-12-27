@@ -78,6 +78,17 @@ sudo bash installers/linux/uninstall.sh
    # Copy the printed HMAC secret & URL https://hooks.yourdomain.com/webhooks/github/<app_id>
    # into GitHub Repository Settings -> Webhooks (Content type: application/json, Event: Just the push event).
    ```
+   **Monorepos** (several Orbix apps from one repository): create one GitHub webhook per app and
+   restrict each app to the paths it owns, so a push only redeploys the apps it touches:
+   ```bash
+   orbix webhook paths my-api 'apps/api/**' pnpm-lock.yaml
+   orbix webhook paths my-web 'apps/web/**' pnpm-lock.yaml
+   orbix webhook paths my-api --clear   # back to "deploy on every push"
+   ```
+   The filter applies to GitHub pushes only and changing it does not rotate the secret. Pushes whose
+   changed-file list may be incomplete (new branch, force-push with no commits, 20+ commits) always
+   deploy (fail-open). Azure DevOps pushes are not path-filtered. Patterns: `dir/**` (recursive),
+   `file.json`, `dir/*.ts` (`*` does not cross `/`); `**` is only valid as a trailing `/**`.
 6. **Verify Rollback & Live Observability**:
    ```bash
    orbix logs ai-agent --follow

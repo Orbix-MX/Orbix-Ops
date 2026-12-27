@@ -343,6 +343,12 @@ func (c *Client) ConfigureWebhook(ctx context.Context, idOrName string, req cont
 	return out, err
 }
 
+func (c *Client) SetWebhookWatchPaths(ctx context.Context, idOrName string, req contracts.SetWebhookWatchPathsRequest) (contracts.WebhookWatchPathsResponse, error) {
+	var out contracts.WebhookWatchPathsResponse
+	err := c.doJSON(ctx, c.httpClient, http.MethodPut, "/api/v1/apps/"+url.PathEscape(idOrName)+"/webhook/paths", req, &out)
+	return out, err
+}
+
 func (c *Client) WebhookStatus(ctx context.Context, idOrName string) (contracts.WebhookStatusResponse, error) {
 	var out contracts.WebhookStatusResponse
 	err := c.doJSON(ctx, c.httpClient, http.MethodGet, "/api/v1/apps/"+url.PathEscape(idOrName)+"/webhook", nil, &out)

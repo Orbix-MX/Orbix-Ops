@@ -37,6 +37,7 @@ type WebhookConfigResult struct {
 	AzureEndpointPath string
 	WebhookSecret     string // Returned ONLY on configure; never returned on Status.
 	WebhookHostname   string
+	WatchPaths        []string
 }
 
 type WebhookStatusView struct {
@@ -46,7 +47,34 @@ type WebhookStatusView struct {
 	AutoDeploy        bool
 	EndpointPath      string
 	AzureEndpointPath string
+	WatchPaths        []string
 	RecentEvents      []core.WebhookEvent
+}
+
+// githubPushCommitLimit is a conservative cap on commits embedded in a GitHub push payload
+// (historically 20). Pushes at or above it may carry an incomplete file list, so path
+// filtering fails open and deploys.
+const githubPushCommitLimit = 20
+
+type githubPushCommit struct {
+	Added    []string `json:"added"`
+	Modified []string `json:"modified"`
+	Removed  []string `json:"removed"`
+}
+
+// githubChangedFiles returns every file touched by the push and whether that list is
+// known to be complete. Empty commit lists (new branch, force-push) are treated as incomplete.
+func githubChangedFiles(commits []githubPushCommit) ([]string, bool) {
+	if len(commits) == 0 || len(commits) >= githubPushCommitLimit {
+		return nil, false
+	}
+	var files []string
+	for _, c := range commits {
+		files = append(files, c.Added...)
+		files = append(files, c.Modified...)
+		files = append(files, c.Removed...)
+	}
+	return files, true
 }
 
 type WebhookDeliveryResult struct {
@@ -105,13 +133,21 @@ func webhookSecretKey(appID string) string {
 
 // Configure sets or rotates an app's encrypted GitHub webhook HMAC secret, updates auto_deploy,
 // and optionally exposes /webhooks/* on Caddy under webhookHostname.
-func (s *WebhookService) Configure(ctx context.Context, actor, appIDOrName, providedSecret string, autoDeploy bool, webhookHostname string) (WebhookConfigResult, error) {
+// watchPaths nil keeps the current path filter; a non-nil empty slice clears it.
+func (s *WebhookService) Configure(ctx context.Context, actor, appIDOrName, providedSecret string, autoDeploy bool, webhookHostname string, watchPaths *[]string) (WebhookConfigResult, error) {
 	app, err := s.apps.Get(ctx, appIDOrName)
 	if err != nil {
 		return WebhookConfigResult{}, err
 	}
 	if app.IsLocalSource() {
 		return WebhookConfigResult{}, core.NewValidationError("source_type", "CI/CD webhooks are not supported for local folder applications")
+	}
+	if watchPaths != nil {
+		normalized, err := core.NormalizeWatchPaths(*watchPaths)
+		if err != nil {
+			return WebhookConfigResult{}, err
+		}
+		app.WatchPaths = normalized
 	}
 
 	secret := strings.TrimSpace(providedSecret)
@@ -149,6 +185,7 @@ func (s *WebhookService) Configure(ctx context.Context, actor, appIDOrName, prov
 		"app":         app.Name,
 		"auto_deploy": autoDeploy,
 		"hostname":    normalizedHost,
+		"watch_paths": app.WatchPaths,
 	})
 
 	return WebhookConfigResult{
@@ -160,7 +197,34 @@ func (s *WebhookService) Configure(ctx context.Context, actor, appIDOrName, prov
 		AzureEndpointPath: "/webhooks/azure/" + app.ID,
 		WebhookSecret:     secret,
 		WebhookHostname:   normalizedHost,
+		WatchPaths:        app.WatchPaths,
 	}, nil
+}
+
+// SetWatchPaths replaces the GitHub push path filter without touching the webhook secret.
+func (s *WebhookService) SetWatchPaths(ctx context.Context, actor, appIDOrName string, patterns []string) (core.Application, error) {
+	app, err := s.apps.Get(ctx, appIDOrName)
+	if err != nil {
+		return core.Application{}, err
+	}
+	if app.IsLocalSource() {
+		return core.Application{}, core.NewValidationError("source_type", "CI/CD webhooks are not supported for local folder applications")
+	}
+	normalized, err := core.NormalizeWatchPaths(patterns)
+	if err != nil {
+		return core.Application{}, err
+	}
+	app.WatchPaths = normalized
+	app.UpdatedAt = time.Now().UTC()
+	updated, err := s.appRepo.UpdateApplication(ctx, app)
+	if err != nil {
+		return core.Application{}, err
+	}
+	s.recordAudit(ctx, actor, "webhook.watch_paths", app.ID, core.AuditSuccess, map[string]any{
+		"app":         app.Name,
+		"watch_paths": normalized,
+	})
+	return updated, nil
 }
 
 func (s *WebhookService) Status(ctx context.Context, appIDOrName string) (WebhookStatusView, error) {
@@ -195,6 +259,7 @@ func (s *WebhookService) Status(ctx context.Context, appIDOrName string) (Webhoo
 		AutoDeploy:        app.AutoDeploy,
 		EndpointPath:      "/webhooks/github/" + app.ID,
 		AzureEndpointPath: "/webhooks/azure/" + app.ID,
+		WatchPaths:        app.WatchPaths,
 		RecentEvents:      events,
 	}, nil
 }
@@ -296,9 +361,10 @@ func (s *WebhookService) HandleGitHubDelivery(ctx context.Context, appID, delive
 	}
 
 	var pushPayload struct {
-		Ref     string `json:"ref"`
-		After   string `json:"after"`
-		Deleted bool   `json:"deleted"`
+		Ref     string             `json:"ref"`
+		After   string             `json:"after"`
+		Deleted bool               `json:"deleted"`
+		Commits []githubPushCommit `json:"commits"`
 	}
 	if err := json.Unmarshal(body, &pushPayload); err != nil {
 		return WebhookDeliveryResult{}, core.NewValidationError("body", "invalid GitHub push JSON payload")
@@ -343,6 +409,31 @@ func (s *WebhookService) HandleGitHubDelivery(ctx context.Context, appID, delive
 		return WebhookDeliveryResult{Status: core.WebhookIgnored, Message: "auto_deploy is disabled", Branch: branch, CommitSHA: pushPayload.After}, nil
 	}
 
+	acceptReason := "deployment job enqueued"
+	if len(app.WatchPaths) > 0 {
+		files, complete := githubChangedFiles(pushPayload.Commits)
+		if !complete {
+			// Fail open: an incomplete file list must never silently skip a deploy.
+			acceptReason = "deployment job enqueued (changed file list incomplete; path filter bypassed)"
+		} else if !core.MatchesWatchPaths(app.WatchPaths, files) {
+			reason := fmt.Sprintf("no changed files match watch_paths %v", app.WatchPaths)
+			_, _ = s.repo.InsertWebhookEvent(ctx, core.WebhookEvent{
+				ID:             uuid.NewString(),
+				AppID:          app.ID,
+				DeliveryID:     deliveryID,
+				Provider:       "github",
+				EventType:      eventType,
+				Branch:         branch,
+				CommitSHA:      pushPayload.After,
+				SignatureValid: true,
+				Status:         core.WebhookIgnored,
+				Reason:         reason,
+				ReceivedAt:     time.Now().UTC(),
+			})
+			return WebhookDeliveryResult{Status: core.WebhookIgnored, Message: reason, Branch: branch, CommitSHA: pushPayload.After}, nil
+		}
+	}
+
 	if app.IsDraft || len(s.apps.ValidateForDeploy(app)) > 0 {
 		reason := "application is a draft or has invalid configuration"
 		_, _ = s.repo.InsertWebhookEvent(ctx, core.WebhookEvent{
@@ -372,7 +463,7 @@ func (s *WebhookService) HandleGitHubDelivery(ctx context.Context, appID, delive
 		CommitSHA:      pushPayload.After,
 		SignatureValid: true,
 		Status:         core.WebhookAccepted,
-		Reason:         "deployment job enqueued",
+		Reason:         acceptReason,
 		ReceivedAt:     time.Now().UTC(),
 	})
 	if err != nil {

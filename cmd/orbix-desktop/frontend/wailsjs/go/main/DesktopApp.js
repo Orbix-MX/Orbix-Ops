@@ -118,6 +118,10 @@ export function SetEnv(arg1, arg2) {
   return window['go']['main']['DesktopApp']['SetEnv'](arg1, arg2);
 }
 
+export function SetWebhookWatchPaths(arg1, arg2) {
+  return window['go']['main']['DesktopApp']['SetWebhookWatchPaths'](arg1, arg2);
+}
+
 export function SetupGoDaddy(arg1) {
   return window['go']['main']['DesktopApp']['SetupGoDaddy'](arg1);
 }

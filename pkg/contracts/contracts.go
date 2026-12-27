@@ -318,17 +318,32 @@ type ConfigureWebhookRequest struct {
 	Secret          string `json:"secret,omitempty"`
 	AutoDeploy      bool   `json:"auto_deploy"`
 	WebhookHostname string `json:"webhook_hostname,omitempty"`
+	// WatchPaths: nil keeps the current filter; an empty list clears it (deploy on every push).
+	WatchPaths *[]string `json:"watch_paths,omitempty"`
 }
 
 type ConfigureWebhookResponse struct {
-	AppID             string `json:"app_id"`
-	AppName           string `json:"app_name"`
-	Configured        bool   `json:"configured"`
-	AutoDeploy        bool   `json:"auto_deploy"`
-	EndpointPath      string `json:"endpoint_path"`
-	AzureEndpointPath string `json:"azure_endpoint_path"`
-	WebhookSecret     string `json:"webhook_secret"`
-	WebhookHostname   string `json:"webhook_hostname,omitempty"`
+	AppID             string   `json:"app_id"`
+	AppName           string   `json:"app_name"`
+	Configured        bool     `json:"configured"`
+	AutoDeploy        bool     `json:"auto_deploy"`
+	EndpointPath      string   `json:"endpoint_path"`
+	AzureEndpointPath string   `json:"azure_endpoint_path"`
+	WebhookSecret     string   `json:"webhook_secret"`
+	WebhookHostname   string   `json:"webhook_hostname,omitempty"`
+	WatchPaths        []string `json:"watch_paths"`
+}
+
+// SetWebhookWatchPathsRequest replaces an app's webhook path filter without rotating its secret.
+// An empty list clears the filter (every push to the branch deploys).
+type SetWebhookWatchPathsRequest struct {
+	WatchPaths []string `json:"watch_paths"`
+}
+
+type WebhookWatchPathsResponse struct {
+	AppID      string   `json:"app_id"`
+	AppName    string   `json:"app_name"`
+	WatchPaths []string `json:"watch_paths"`
 }
 
 type WebhookEventDTO struct {
@@ -350,6 +365,7 @@ type WebhookStatusResponse struct {
 	AutoDeploy        bool              `json:"auto_deploy"`
 	EndpointPath      string            `json:"endpoint_path"`
 	AzureEndpointPath string            `json:"azure_endpoint_path"`
+	WatchPaths        []string          `json:"watch_paths"`
 	RecentEvents      []WebhookEventDTO `json:"recent_events"`
 }
 
