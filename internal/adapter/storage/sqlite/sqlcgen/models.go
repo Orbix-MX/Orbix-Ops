@@ -8,6 +8,18 @@ import (
 	"database/sql"
 )
 
+type AgentToken struct {
+	ID         string
+	Name       string
+	TokenHash  []byte
+	Scopes     string
+	AppIds     string
+	CreatedAt  string
+	ExpiresAt  string
+	LastUsedAt sql.NullString
+	RevokedAt  sql.NullString
+}
+
 type Application struct {
 	ID                     string
 	Name                   string
@@ -37,6 +49,7 @@ type Application struct {
 	IsDraft                int64
 	RuntimeType            string
 	WatchPaths             string
+	AgentLogAccess         int64
 }
 
 type ApplicationDomain struct {
