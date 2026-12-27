@@ -255,6 +255,7 @@ func toCoreApplication(r sqlcgen.Application) (core.Application, error) {
 		WatchPaths:         watchPaths,
 		KeepReleases:       int(r.KeepReleases),
 		IsDraft:            r.IsDraft == 1,
+		AgentLogAccess:     r.AgentLogAccess == 1,
 		CreatedAt:          createdAt,
 		UpdatedAt:          updatedAt,
 	}, nil

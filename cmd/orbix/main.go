@@ -71,6 +71,7 @@ func newRootCmd(opts *cliOptions) *cobra.Command {
 	attachPhase4Commands(root, appsCmd, deploymentsCmd, opts)
 	attachUpdateCommands(root, opts)
 	attachWebCommands(root, opts)
+	attachAgentCommands(root, appsCmd, opts)
 	return root
 }
 
