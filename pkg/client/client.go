@@ -265,6 +265,39 @@ func (c *Client) TailLogs(ctx context.Context, idOrName string, tail int) (contr
 	return out, err
 }
 
+func (c *Client) SetAgentLogAccess(ctx context.Context, idOrName string, enabled bool) (contracts.ApplicationDTO, error) {
+	var out contracts.ApplicationDTO
+	req := contracts.AgentLogAccessRequest{Enabled: &enabled}
+	err := c.doJSON(ctx, c.httpClient, http.MethodPut, "/api/v1/apps/"+url.PathEscape(idOrName)+"/agent-log-access", req, &out)
+	return out, err
+}
+
+func (c *Client) ListAgentTokens(ctx context.Context) (contracts.AgentTokenListResponse, error) {
+	var out contracts.AgentTokenListResponse
+	err := c.doJSON(ctx, c.httpClient, http.MethodGet, "/api/v1/agent-tokens", nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateAgentToken(ctx context.Context, req contracts.CreateAgentTokenRequest) (contracts.CreateAgentTokenResponse, error) {
+	var out contracts.CreateAgentTokenResponse
+	err := c.doJSON(ctx, c.httpClient, http.MethodPost, "/api/v1/agent-tokens", req, &out)
+	return out, err
+}
+
+func (c *Client) RevokeAgentToken(ctx context.Context, tokenID string) error {
+	return c.doJSON(ctx, c.httpClient, http.MethodDelete, "/api/v1/agent-tokens/"+url.PathEscape(tokenID), nil, nil)
+}
+
+func (c *Client) ListAgentSessions(ctx context.Context) (contracts.AgentSessionListResponse, error) {
+	var out contracts.AgentSessionListResponse
+	err := c.doJSON(ctx, c.httpClient, http.MethodGet, "/api/v1/agent-sessions", nil, &out)
+	return out, err
+}
+
+func (c *Client) DisconnectAgentSession(ctx context.Context, sessionID string) error {
+	return c.doJSON(ctx, c.httpClient, http.MethodDelete, "/api/v1/agent-sessions/"+url.PathEscape(sessionID), nil, nil)
+}
+
 func (c *Client) ListDomains(ctx context.Context, appFilter string) (contracts.DomainListResponse, error) {
 	var out contracts.DomainListResponse
 	q := ""
