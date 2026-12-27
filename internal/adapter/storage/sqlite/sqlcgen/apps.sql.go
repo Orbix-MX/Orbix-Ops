@@ -39,7 +39,7 @@ INSERT INTO applications (
     ?, ?, ?,
     ?, ?, ?, ?, ?
 )
-RETURNING id, name, description, repo_url, branch, runtime_type, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft
+RETURNING id, name, description, repo_url, branch, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft, runtime_type, watch_paths
 `
 
 type CreateApplicationParams struct {
@@ -109,7 +109,6 @@ func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationPa
 		&i.Description,
 		&i.RepoUrl,
 		&i.Branch,
-		&i.RuntimeType,
 		&i.RuntimeVersion,
 		&i.WorkingDir,
 		&i.InstallCmd,
@@ -131,6 +130,8 @@ func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationPa
 		&i.SourceType,
 		&i.LocalPath,
 		&i.IsDraft,
+		&i.RuntimeType,
+		&i.WatchPaths,
 	)
 	return i, err
 }
@@ -148,7 +149,7 @@ func (q *Queries) DeleteApplication(ctx context.Context, id string) (int64, erro
 }
 
 const getApplicationByID = `-- name: GetApplicationByID :one
-SELECT id, name, description, repo_url, branch, runtime_type, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft FROM applications WHERE id = ? LIMIT 1
+SELECT id, name, description, repo_url, branch, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft, runtime_type, watch_paths FROM applications WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetApplicationByID(ctx context.Context, id string) (Application, error) {
@@ -160,7 +161,6 @@ func (q *Queries) GetApplicationByID(ctx context.Context, id string) (Applicatio
 		&i.Description,
 		&i.RepoUrl,
 		&i.Branch,
-		&i.RuntimeType,
 		&i.RuntimeVersion,
 		&i.WorkingDir,
 		&i.InstallCmd,
@@ -182,12 +182,14 @@ func (q *Queries) GetApplicationByID(ctx context.Context, id string) (Applicatio
 		&i.SourceType,
 		&i.LocalPath,
 		&i.IsDraft,
+		&i.RuntimeType,
+		&i.WatchPaths,
 	)
 	return i, err
 }
 
 const getApplicationByName = `-- name: GetApplicationByName :one
-SELECT id, name, description, repo_url, branch, runtime_type, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft FROM applications WHERE name = ? LIMIT 1
+SELECT id, name, description, repo_url, branch, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft, runtime_type, watch_paths FROM applications WHERE name = ? LIMIT 1
 `
 
 func (q *Queries) GetApplicationByName(ctx context.Context, name string) (Application, error) {
@@ -199,7 +201,6 @@ func (q *Queries) GetApplicationByName(ctx context.Context, name string) (Applic
 		&i.Description,
 		&i.RepoUrl,
 		&i.Branch,
-		&i.RuntimeType,
 		&i.RuntimeVersion,
 		&i.WorkingDir,
 		&i.InstallCmd,
@@ -221,12 +222,14 @@ func (q *Queries) GetApplicationByName(ctx context.Context, name string) (Applic
 		&i.SourceType,
 		&i.LocalPath,
 		&i.IsDraft,
+		&i.RuntimeType,
+		&i.WatchPaths,
 	)
 	return i, err
 }
 
 const listApplications = `-- name: ListApplications :many
-SELECT id, name, description, repo_url, branch, runtime_type, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft FROM applications ORDER BY created_at DESC
+SELECT id, name, description, repo_url, branch, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft, runtime_type, watch_paths FROM applications ORDER BY created_at DESC
 `
 
 func (q *Queries) ListApplications(ctx context.Context) ([]Application, error) {
@@ -244,7 +247,6 @@ func (q *Queries) ListApplications(ctx context.Context) ([]Application, error) {
 			&i.Description,
 			&i.RepoUrl,
 			&i.Branch,
-			&i.RuntimeType,
 			&i.RuntimeVersion,
 			&i.WorkingDir,
 			&i.InstallCmd,
@@ -266,6 +268,8 @@ func (q *Queries) ListApplications(ctx context.Context) ([]Application, error) {
 			&i.SourceType,
 			&i.LocalPath,
 			&i.IsDraft,
+			&i.RuntimeType,
+			&i.WatchPaths,
 		); err != nil {
 			return nil, err
 		}
@@ -305,9 +309,10 @@ SET description = ?,
     auto_deploy = ?,
     keep_releases = ?,
     is_draft = ?,
+    watch_paths = ?,
     updated_at = ?
 WHERE id = ?
-RETURNING id, name, description, repo_url, branch, runtime_type, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft
+RETURNING id, name, description, repo_url, branch, runtime_version, working_dir, install_cmd, build_cmd, start_cmd, deploy_strategy, desired_port, health_check_path, health_check_interval_sec, health_check_timeout_sec, health_check_retries, restart_policy, desired_state, active_deployment_id, auto_deploy, keep_releases, created_at, updated_at, source_type, local_path, is_draft, runtime_type, watch_paths
 `
 
 type UpdateApplicationParams struct {
@@ -334,6 +339,7 @@ type UpdateApplicationParams struct {
 	AutoDeploy             int64
 	KeepReleases           int64
 	IsDraft                int64
+	WatchPaths             string
 	UpdatedAt              string
 	ID                     string
 }
@@ -363,6 +369,7 @@ func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationPa
 		arg.AutoDeploy,
 		arg.KeepReleases,
 		arg.IsDraft,
+		arg.WatchPaths,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -373,7 +380,6 @@ func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationPa
 		&i.Description,
 		&i.RepoUrl,
 		&i.Branch,
-		&i.RuntimeType,
 		&i.RuntimeVersion,
 		&i.WorkingDir,
 		&i.InstallCmd,
@@ -395,6 +401,8 @@ func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationPa
 		&i.SourceType,
 		&i.LocalPath,
 		&i.IsDraft,
+		&i.RuntimeType,
+		&i.WatchPaths,
 	)
 	return i, err
 }

@@ -117,6 +117,7 @@ func (s *AdminServer) registerV1Routes(r chi.Router) {
 		r.Get("/{idOrName}/logs", s.handleAppLogs)
 		r.Post("/{idOrName}/webhook", s.handleConfigureWebhook)
 		r.Get("/{idOrName}/webhook", s.handleWebhookStatus)
+		r.Put("/{idOrName}/webhook/paths", s.handleSetWebhookWatchPaths)
 	})
 
 	r.Get("/deployments/{deploymentID}", s.handleGetDeployment)

@@ -14,7 +14,6 @@ type Application struct {
 	Description            string
 	RepoUrl                string
 	Branch                 string
-	RuntimeType            string
 	RuntimeVersion         string
 	WorkingDir             string
 	InstallCmd             string
@@ -36,6 +35,8 @@ type Application struct {
 	SourceType             string
 	LocalPath              string
 	IsDraft                int64
+	RuntimeType            string
+	WatchPaths             string
 }
 
 type ApplicationDomain struct {

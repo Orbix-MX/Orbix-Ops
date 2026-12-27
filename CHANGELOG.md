@@ -5,6 +5,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+### Added
+- **Filtro por ruta en webhooks de GitHub (monorepos)**: cada app puede declarar `watch_paths`
+  (`dir/**`, `archivo.json`, `dir/*.ts`); un push a la rama solo despliega si toca alguna ruta. Sin
+  filtro, el comportamiento no cambia. Si la lista de archivos del push puede estar incompleta (sin
+  commits o 20+ commits) se despliega igual (fail-open). Los pushes de Azure DevOps no se filtran.
+  - `orbixd`: nuevo endpoint `PUT /api/v1/apps/{idOrName}/webhook/paths`, que no rota el secreto;
+    `POST .../webhook` acepta `watch_paths` opcional y `GET .../webhook` lo devuelve. El motivo del
+    evento ignorado o aceptado queda en el historial de entregas.
+  - `orbix` CLI: `orbix webhook paths <app> [patrones...] | --clear`, `--paths` en
+    `webhook configure` y "Watch Paths" en `webhook status`.
+  - `orbix-desktop` / UI web: campo "Watch Paths" y botón "Save Paths" en la pestaña CI/CD Webhook.
+- **Migración SQLite `0009_webhook_watch_paths`**: columna `applications.watch_paths` (JSON, por
+  defecto `[]`); reversible.
+
 ---
 
 ## [v0.4.0-beta.2] - 2026-12-26

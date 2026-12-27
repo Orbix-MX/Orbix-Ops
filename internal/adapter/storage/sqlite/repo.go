@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -130,6 +131,7 @@ func (s *Store) UpdateApplication(ctx context.Context, app core.Application) (co
 		AutoDeploy:             boolToInt(app.AutoDeploy),
 		KeepReleases:           int64(app.KeepReleases),
 		IsDraft:                boolToInt(app.IsDraft),
+		WatchPaths:             encodeWatchPaths(app.WatchPaths),
 		UpdatedAt:              formatTime(app.UpdatedAt),
 		ID:                     app.ID,
 	})
@@ -220,6 +222,10 @@ func toCoreApplication(r sqlcgen.Application) (core.Application, error) {
 	if sourceType == "" {
 		sourceType = core.SourceGit
 	}
+	watchPaths, err := decodeWatchPaths(r.WatchPaths)
+	if err != nil {
+		return core.Application{}, err
+	}
 	return core.Application{
 		ID:             r.ID,
 		Name:           r.Name,
@@ -246,11 +252,34 @@ func toCoreApplication(r sqlcgen.Application) (core.Application, error) {
 		DesiredState:       core.DesiredState(r.DesiredState),
 		ActiveDeploymentID: r.ActiveDeploymentID.String,
 		AutoDeploy:         r.AutoDeploy == 1,
+		WatchPaths:         watchPaths,
 		KeepReleases:       int(r.KeepReleases),
 		IsDraft:            r.IsDraft == 1,
 		CreatedAt:          createdAt,
 		UpdatedAt:          updatedAt,
 	}, nil
+}
+
+func encodeWatchPaths(paths []string) string {
+	if len(paths) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(paths)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func decodeWatchPaths(raw string) ([]string, error) {
+	if raw == "" || raw == "[]" {
+		return nil, nil
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(raw), &paths); err != nil {
+		return nil, fmt.Errorf("decode watch_paths: %w", err)
+	}
+	return paths, nil
 }
 
 func mapSQLiteError(err error) error {

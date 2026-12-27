@@ -119,6 +119,16 @@ export function AppDetailView({
   const [hostname, setHostname] = useState("");
   const [exposeMode, setExposeMode] = useState("cloudflare_tunnel");
   const [whHost, setWhHost] = useState("");
+  // One pattern per line; null = not edited yet, so polling refreshes it from the server.
+  const [watchPathsDraft, setWatchPathsDraft] = useState<string | null>(null);
+  const serverWatchPaths = (webhook?.watch_paths || []).join("\n");
+  const watchPathsText = watchPathsDraft ?? serverWatchPaths;
+  const parseWatchPaths = (text: string) =>
+    text
+      .split(/[\n,]/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+  useEffect(() => setWatchPathsDraft(null), [app.id]);
 
   const loadAll = async () => {
     try {
@@ -666,6 +676,37 @@ export function AppDetailView({
             >
               Configure / Rotate Secret
             </Button>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Watch Paths (monorepo filter, GitHub only — one per line)</Label>
+            <textarea
+              className="w-full min-h-[84px] rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              value={watchPathsText}
+              onChange={(e) => setWatchPathsDraft(e.target.value)}
+              placeholder={"Recolecta-Server/**\npnpm-lock.yaml"}
+              spellCheck={false}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-slate-500">
+                Empty = deploy on every push. Pushes with an incomplete file list (new branch, 20+ commits) always deploy.
+              </p>
+              <Button
+                variant="secondary"
+                disabled={busy || watchPathsDraft === null || watchPathsDraft === serverWatchPaths}
+                onClick={() =>
+                  runOp(async () => {
+                    const res = await getBridge().SetWebhookWatchPaths(app.name, {
+                      watch_paths: parseWatchPaths(watchPathsText),
+                    });
+                    setWebhook((prev) => (prev ? { ...prev, watch_paths: res.watch_paths } : prev));
+                    setWatchPathsDraft(null);
+                  }, "Watch paths saved")
+                }
+              >
+                Save Paths
+              </Button>
+            </div>
           </div>
 
           {newWebhookSecret && (

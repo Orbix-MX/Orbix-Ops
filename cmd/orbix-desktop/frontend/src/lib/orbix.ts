@@ -263,6 +263,7 @@ export interface WebhookStatusResponse {
   auto_deploy: boolean;
   endpoint_path: string;
   azure_endpoint_path: string;
+  watch_paths: string[];
   recent_events: WebhookEventDTO[];
 }
 
@@ -275,6 +276,13 @@ export interface ConfigureWebhookResponse {
   azure_endpoint_path: string;
   webhook_secret: string;
   webhook_hostname?: string;
+  watch_paths: string[];
+}
+
+export interface WebhookWatchPathsResponse {
+  app_id: string;
+  app_name: string;
+  watch_paths: string[];
 }
 
 export interface DesktopBuildInfo {
@@ -390,7 +398,8 @@ interface WailsDesktopApp {
   GetProxyStatus(): Promise<ProxyStatusDTO>;
   SetupNginx(req: NginxSetupRequest): Promise<NginxStatusDTO>;
   GetWebhookStatus(idOrName: string): Promise<WebhookStatusResponse>;
-  ConfigureWebhook(idOrName: string, req: { secret?: string; auto_deploy: boolean; webhook_hostname?: string }): Promise<ConfigureWebhookResponse>;
+  ConfigureWebhook(idOrName: string, req: { secret?: string; auto_deploy: boolean; webhook_hostname?: string; watch_paths?: string[] }): Promise<ConfigureWebhookResponse>;
+  SetWebhookWatchPaths(idOrName: string, req: { watch_paths: string[] }): Promise<WebhookWatchPathsResponse>;
   TailLogs(idOrName: string, tail: number): Promise<{ app_id: string; items: LogEntryDTO[] }>;
   StartLogStream(idOrName: string, tail: number): Promise<void>;
   StopLogStream(): Promise<void>;
@@ -668,8 +677,11 @@ const webBridge: WailsDesktopApp = {
   GetWebhookStatus(idOrName: string): Promise<WebhookStatusResponse> {
     return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/webhook`);
   },
-  ConfigureWebhook(idOrName: string, req: { secret?: string; auto_deploy: boolean; webhook_hostname?: string }): Promise<ConfigureWebhookResponse> {
+  ConfigureWebhook(idOrName: string, req: { secret?: string; auto_deploy: boolean; webhook_hostname?: string; watch_paths?: string[] }): Promise<ConfigureWebhookResponse> {
     return webFetchJSON("POST", `/api/v1/apps/${enc(idOrName)}/webhook`, req);
+  },
+  SetWebhookWatchPaths(idOrName: string, req: { watch_paths: string[] }): Promise<WebhookWatchPathsResponse> {
+    return webFetchJSON("PUT", `/api/v1/apps/${enc(idOrName)}/webhook/paths`, req);
   },
   TailLogs(idOrName: string, tail: number): Promise<{ app_id: string; items: LogEntryDTO[] }> {
     return webFetchJSON("GET", `/api/v1/apps/${enc(idOrName)}/logs?tail=${tail}`);

@@ -359,9 +359,19 @@ paths:
       responses:
         '200': { description: Webhook configured }
     get:
-      summary: Inspect webhook status and recent deliveries (secret omitted)
+      summary: Inspect webhook status, watch_paths and recent deliveries (secret omitted)
       responses:
         '200': { description: Webhook status }
+  /api/v1/apps/{idOrName}/webhook/paths:
+    put:
+      summary: Replace the GitHub push path filter (monorepos) without rotating the webhook secret
+      description: >-
+        Body {"watch_paths": ["dir/**", "file.json"]}. Empty list clears the filter. Pushes whose
+        changed-file list may be incomplete (no commits, 20+ commits) always deploy (fail-open).
+        Azure DevOps pushes are not path-filtered.
+      responses:
+        '200': { description: Watch paths updated }
+        '400': { description: Invalid pattern }
   /api/v1/runtimes:
     get:
       summary: List registered native runtimes and host availability

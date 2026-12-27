@@ -61,6 +61,8 @@ export function SetAppGitToken(arg1:string,arg2:string):Promise<contracts.GitTok
 
 export function SetEnv(arg1:string,arg2:contracts.SetEnvVarRequest):Promise<contracts.EnvVarDTO>;
 
+export function SetWebhookWatchPaths(arg1:string,arg2:contracts.SetWebhookWatchPathsRequest):Promise<contracts.WebhookWatchPathsResponse>;
+
 export function SetupGoDaddy(arg1:contracts.GoDaddySetupRequest):Promise<contracts.GoDaddyStatusDTO>;
 
 export function SetupNginx(arg1:contracts.NginxSetupRequest):Promise<contracts.NginxStatusDTO>;

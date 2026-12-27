@@ -499,6 +499,16 @@ func (a *DesktopApp) ConfigureWebhook(idOrName string, req contracts.ConfigureWe
 	return cli.ConfigureWebhook(ctx, idOrName, req)
 }
 
+func (a *DesktopApp) SetWebhookWatchPaths(idOrName string, req contracts.SetWebhookWatchPathsRequest) (contracts.WebhookWatchPathsResponse, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.WebhookWatchPathsResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return cli.SetWebhookWatchPaths(ctx, idOrName, req)
+}
+
 func (a *DesktopApp) TailLogs(idOrName string, tail int) (contracts.LogTailResponse, error) {
 	cli, err := a.client()
 	if err != nil {

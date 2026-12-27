@@ -79,6 +79,9 @@ type Application struct {
 	DesiredState       DesiredState
 	ActiveDeploymentID string
 	AutoDeploy         bool
+	// WatchPaths limits webhook auto-deploys to pushes touching these repo-relative patterns.
+	// Empty means every push to Branch deploys. See MatchesWatchPaths.
+	WatchPaths         []string
 	KeepReleases       int
 	IsDraft            bool
 	CreatedAt          time.Time

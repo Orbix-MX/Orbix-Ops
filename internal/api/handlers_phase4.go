@@ -57,7 +57,7 @@ func (s *AdminServer) handleConfigureWebhook(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error(), "")
 		return
 	}
-	res, err := s.webhooks.Configure(r.Context(), actorFromRequest(r), chi.URLParam(r, "idOrName"), req.Secret, req.AutoDeploy, req.WebhookHostname)
+	res, err := s.webhooks.Configure(r.Context(), actorFromRequest(r), chi.URLParam(r, "idOrName"), req.Secret, req.AutoDeploy, req.WebhookHostname, req.WatchPaths)
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -71,6 +71,7 @@ func (s *AdminServer) handleConfigureWebhook(w http.ResponseWriter, r *http.Requ
 		AzureEndpointPath: res.AzureEndpointPath,
 		WebhookSecret:     res.WebhookSecret,
 		WebhookHostname:   res.WebhookHostname,
+		WatchPaths:        nonNilStrings(res.WatchPaths),
 	})
 }
 
@@ -105,8 +106,39 @@ func (s *AdminServer) handleWebhookStatus(w http.ResponseWriter, r *http.Request
 		AutoDeploy:        st.AutoDeploy,
 		EndpointPath:      st.EndpointPath,
 		AzureEndpointPath: st.AzureEndpointPath,
+		WatchPaths:        nonNilStrings(st.WatchPaths),
 		RecentEvents:      events,
 	})
+}
+
+func (s *AdminServer) handleSetWebhookWatchPaths(w http.ResponseWriter, r *http.Request) {
+	if s.webhooks == nil {
+		writeError(w, http.StatusNotImplemented, "not_configured", "webhook service unavailable", "")
+		return
+	}
+	var req contracts.SetWebhookWatchPathsRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error(), "")
+		return
+	}
+	app, err := s.webhooks.SetWatchPaths(r.Context(), actorFromRequest(r), chi.URLParam(r, "idOrName"), req.WatchPaths)
+	if err != nil {
+		s.writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, contracts.WebhookWatchPathsResponse{
+		AppID:      app.ID,
+		AppName:    app.Name,
+		WatchPaths: nonNilStrings(app.WatchPaths),
+	})
+}
+
+// nonNilStrings keeps JSON arrays as [] instead of null for clients.
+func nonNilStrings(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }
 
 func (s *AdminServer) handleGetAppGitToken(w http.ResponseWriter, r *http.Request) {

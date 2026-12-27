@@ -52,6 +52,7 @@ SET description = ?,
     auto_deploy = ?,
     keep_releases = ?,
     is_draft = ?,
+    watch_paths = ?,
     updated_at = ?
 WHERE id = ?
 RETURNING *;
