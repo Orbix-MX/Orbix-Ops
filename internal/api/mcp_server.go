@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 const (
 	mcpPath              = "/mcp"
 	mcpMaxBodyBytes      = 64 << 10
+	mcpMaxRequestIDBytes = 128 // echoed in the response, inside the space of mcpEnvelopeBytes
 	mcpBodyReadTimeout   = 10 * time.Second
 	mcpStreamKeepAlive   = 10 * time.Second
 	mcpSessionIdle       = 30 * time.Minute
@@ -257,9 +259,41 @@ func limitMCPRequest(next http.Handler) http.Handler {
 			return
 		}
 		_ = rc.SetReadDeadline(time.Time{})
+		if msg := checkMCPBody(body); msg != "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", msg, "")
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		next.ServeHTTP(w, r)
 	})
+}
+
+// checkMCPBody rejects what would let one HTTP response exceed the size limit: batches, whose
+// answers are sent together, and long request IDs, which the response repeats. It looks at every
+// spelling and repetition of "id" because parsers differ on which one counts. Anything else that
+// is malformed is left for the SDK to report.
+func checkMCPBody(body []byte) string {
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+		return "JSON-RPC batches are not supported"
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return ""
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return "malformed JSON"
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return "malformed JSON"
+		}
+		if name, _ := key.(string); strings.EqualFold(name, "id") && len(value) > mcpMaxRequestIDBytes {
+			return "the JSON-RPC id is too long"
+		}
+	}
+	return ""
 }
 
 // receive runs for every MCP message: it tracks the agent session and guards tool calls.

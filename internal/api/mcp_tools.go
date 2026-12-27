@@ -171,51 +171,62 @@ func (s *MCPServer) readApp(ctx context.Context, call *mcpCall, tool, appRef str
 		}
 		return token, app, failure
 	}
-	if _, _, failure = recheck(); failure != nil {
-		return failure
-	}
-	entries, readFailure := read(readCtx, resolved)
 	token, app, failure := recheck()
 	if failure != nil {
 		return failure
 	}
-	if readCtx.Err() != nil {
-		switch cause := context.Cause(readCtx); {
-		case errors.Is(cause, service.ErrAgentDisconnected):
-			return errMCPDisconnected
-		case errors.Is(cause, service.ErrAgentListenerStopped):
-			return errMCPStopping
-		default:
-			return errMCPInterrupted
-		}
+	entries, readFailure := read(readCtx, app)
+	if readFailure == nil && readCtx.Err() == nil {
+		// Audited before the last check because the insert may block: a withdrawal meanwhile must
+		// still cut the answer. At worst the audit counts a read that was not delivered.
+		s.audit.read(ctx, token, tool, app, entries)
+	}
+	if _, _, failure = recheck(); failure != nil {
+		return failure
+	}
+	if failure = cutFailure(readCtx); failure != nil {
+		return failure
 	}
 	if readFailure != nil {
 		return readFailure
 	}
 	s.sessions.RecordAppRead(call.sessionID, app.Name)
-	s.audit.read(ctx, token, tool, app, entries)
 	return nil
+}
+
+// cutFailure explains why a registered read was cancelled, or returns nil if it was not.
+func cutFailure(readCtx context.Context) *mcpToolError {
+	if readCtx.Err() == nil {
+		return nil
+	}
+	switch cause := context.Cause(readCtx); {
+	case errors.Is(cause, service.ErrAgentDisconnected):
+		return errMCPDisconnected
+	case errors.Is(cause, service.ErrAgentTokenRevoked):
+		return errMCPInvalidToken
+	case errors.Is(cause, service.ErrAgentListenerStopped):
+		return errMCPStopping
+	default:
+		return errMCPInterrupted
+	}
 }
 
 func (s *MCPServer) listLogApps(ctx context.Context, call *mcpCall, _ mcpListAppsInput) (mcpListAppsResult, *mcpToolError) {
 	out := mcpListAppsResult{Apps: []mcpAppInfo{}}
-	token, failure := s.verifyAgain(ctx, call)
+	readCtx, done := s.sessions.BeginRead(ctx, call.sessionID, "", false)
+	defer done()
+	token, apps, failure := s.readableApps(ctx, call)
 	if failure != nil {
 		return out, failure
 	}
-	apps, err := s.apps.List(ctx)
-	if err != nil {
-		s.logger.Error("mcp could not list applications", slog.String("error", err.Error()))
-		return out, errMCPInternal
-	}
-	var visible []mcpAppInfo
+	infos := make(map[string]mcpAppInfo, len(apps))
 	for _, app := range apps {
-		if !token.CanReadLogs(app) {
-			continue
-		}
 		status, _, _ := s.deploys.ObservedState(app.ID)
 		info := mcpAppInfo{Name: app.Name, Status: string(status), Running: status == core.ProcessRunning}
-		deployments, err := s.deploys.ListDeployments(ctx, app.ID, 1)
+		deployments, err := s.deploys.ListDeployments(readCtx, app.ID, 1)
+		if cut := cutFailure(readCtx); cut != nil {
+			return out, cut
+		}
 		if err != nil && !errors.Is(err, core.ErrNotFound) {
 			s.logger.Error("mcp could not list deployments", slog.String("error", err.Error()))
 			return out, errMCPInternal
@@ -224,13 +235,43 @@ func (s *MCPServer) listLogApps(ctx context.Context, call *mcpCall, _ mcpListApp
 			d := deployments[0]
 			info.LastDeployment = &mcpDeploymentInfo{ID: d.ID, Status: string(d.Status), CreatedAt: d.CreatedAt, FinishedAt: d.FinishedAt}
 		}
-		visible = append(visible, info)
+		infos[app.ID] = info
+	}
+	s.audit.read(ctx, token, mcpToolListApps, core.Application{}, 0)
+
+	// The queries above may block, so only apps that are still readable now are returned.
+	if _, apps, failure = s.readableApps(ctx, call); failure != nil {
+		return out, failure
+	}
+	if failure = cutFailure(readCtx); failure != nil {
+		return out, failure
+	}
+	var visible []mcpAppInfo
+	for _, app := range apps {
+		if info, ok := infos[app.ID]; ok {
+			visible = append(visible, info)
+		}
 	}
 	n := fitItems(out, len(visible), func(i int) any { return visible[i] })
 	out.Apps = append(out.Apps, visible[:n]...)
 	out.Truncated = n < len(visible)
-	s.audit.read(ctx, token, mcpToolListApps, core.Application{}, 0)
 	return out, nil
+}
+
+// readableApps checks the token again and returns the apps whose logs it can read right now.
+func (s *MCPServer) readableApps(ctx context.Context, call *mcpCall) (core.AgentToken, []core.Application, *mcpToolError) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpAccessTimeout)
+	defer cancel()
+	token, failure := s.verifyAgain(ctx, call)
+	if failure != nil {
+		return token, nil, failure
+	}
+	all, err := s.apps.List(ctx)
+	if err != nil {
+		s.logger.Error("mcp could not list applications", slog.String("error", err.Error()))
+		return token, nil, errMCPInternal
+	}
+	return token, slices.DeleteFunc(all, func(app core.Application) bool { return !token.CanReadLogs(app) }), nil
 }
 
 func (s *MCPServer) getLogs(ctx context.Context, call *mcpCall, in mcpGetLogsInput) (mcpGetLogsResult, *mcpToolError) {

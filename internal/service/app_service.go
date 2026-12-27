@@ -314,14 +314,15 @@ func (s *ApplicationService) SetAgentLogAccess(ctx context.Context, actor, idOrN
 	if err != nil {
 		return core.Application{}, err
 	}
+	// Before the audit, which may wait for the database: open reads must end at once.
+	if !enabled && s.notifier != nil {
+		s.notifier.AgentLogAccessDisabled(app.ID)
+	}
 	action := core.AuditActionAgentLogAccessEnable
 	if !enabled {
 		action = core.AuditActionAgentLogAccessDisable
 	}
 	s.recordAudit(ctx, actor, action, "application", app.ID, core.AuditSuccess, map[string]any{"enabled": enabled})
-	if !enabled && s.notifier != nil {
-		s.notifier.AgentLogAccessDisabled(app.ID)
-	}
 	return updated, nil
 }
 

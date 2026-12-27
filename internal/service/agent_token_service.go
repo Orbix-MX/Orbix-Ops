@@ -121,11 +121,12 @@ func (s *AgentTokenService) Revoke(ctx context.Context, actor, id string) error 
 	if err = s.Repo.RevokeAgentToken(ctx, id, s.Now().UTC()); err != nil {
 		return err
 	}
-	if token.RevokedAt == nil {
-		s.audit(ctx, actor, core.AuditActionAgentTokenRevoke, token)
-	}
+	// Before the audit, which may wait for the database: open reads must end at once.
 	if s.Notifier != nil {
 		s.Notifier.AgentTokenRevoked(id)
+	}
+	if token.RevokedAt == nil {
+		s.audit(ctx, actor, core.AuditActionAgentTokenRevoke, token)
 	}
 	return nil
 }

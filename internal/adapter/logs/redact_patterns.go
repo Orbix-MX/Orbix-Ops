@@ -23,10 +23,10 @@ var agentRedactions = []struct {
 		replace: redactedMark,
 	},
 	{
-		// The second branch accepts "/" inside the password when the text after ":" is not a port.
+		// An apostrophe is valid in userinfo. The second branch accepts "/" inside the password when the text after ":" is not a port.
 		name:    "url with user:password",
 		hints:   []string{"://"},
-		pattern: regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)(?:[^\s/:@"'<>\[]*:[^\s/"'<>]*@|[^\s/:@"'<>\[]*:[^\s/"'<>]*[^\s/"'<>0-9][^\s"'<>]*@)`),
+		pattern: regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)(?:[^\s/:@"<>\[]*:[^\s/"<>]*@|[^\s/:@"<>\[]*:[^\s/"<>]*[^\s/"<>0-9][^\s"<>]*@)`),
 		replace: "${1}" + redactedMark + "@",
 	},
 	{
@@ -57,15 +57,22 @@ var agentRedactions = []struct {
 		// key=value, with the value bare or quoted (also with escaped quotes).
 		name:    "password= / token=",
 		hints:   []string{"password", "token"},
-		pattern: regexp.MustCompile(`(?i)((?:password|token)[ \t]*=[ \t]*)(?:\\*"(?:\\.|[^"\\])*"?|\\*'(?:\\.|[^'\\])*'?|[^\s&"']+)`),
+		pattern: regexp.MustCompile(`(?i)((?:password|token)[ \t]*=[ \t]*)(?:\\*"(?:\\.|[^"\\])*"?|\\*'(?:\\.|[^'\\])*'?|[^\s&"'][^\s&]*)`),
 		replace: "${1}" + redactedMark,
 	},
 	{
 		// The same keys in JSON logs: "password": "value". Unquoted "token: ..." is left alone
-		// because it is common prose ("unexpected token: }").
-		name:    "JSON password / token",
+		// because it is common prose ("unexpected token: }"). Each quote has its own pattern so
+		// that the other one may appear inside the value.
+		name:    "JSON password / token, double quotes",
 		hints:   []string{"password", "token"},
-		pattern: regexp.MustCompile(`(?i)((?:password|token)\\*["']\s*:\s*\\*["'])(?:\\.|[^"'\\])*`),
+		pattern: regexp.MustCompile(`(?i)((?:password|token)\\*["']\s*:\s*\\*")(?:\\.|[^"\\])*`),
+		replace: "${1}" + redactedMark,
+	},
+	{
+		name:    "JSON password / token, single quotes",
+		hints:   []string{"password", "token"},
+		pattern: regexp.MustCompile(`(?i)((?:password|token)\\*["']\s*:\s*\\*')(?:\\.|[^'\\])*`),
 		replace: "${1}" + redactedMark,
 	},
 }
