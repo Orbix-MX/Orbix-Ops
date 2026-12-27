@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Ban,
+  Bot,
+  Check,
   CheckCircle2,
   Copy,
   Cpu,
@@ -11,6 +14,7 @@ import {
   Layers,
   LogOut,
   Network,
+  Plus,
   RefreshCw,
   Server,
   ShieldCheck,
@@ -18,8 +22,10 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  AgentTokenDTO,
   ApplicationDTO,
   ConnectionInfo,
+  CreateAgentTokenResponse,
   DesktopBuildInfo,
   DomainDTO,
   EnvVarDTO,
@@ -569,8 +575,500 @@ function validateNginxSetupForm(fields: {
   return errs;
 }
 
+function formatTokenStatus(status: string): { label: string; tone: "success" | "warn" | "danger" | "neutral" } {
+  switch (status.toLowerCase()) {
+    case "active":
+      return { label: "Activo", tone: "success" };
+    case "expired":
+      return { label: "Expirado", tone: "warn" };
+    case "revoked":
+      return { label: "Revocado", tone: "danger" };
+    default:
+      return { label: status || "Desconocido", tone: "neutral" };
+  }
+}
+
+function formatTokenDate(iso?: string | null, fallback = "-"): string {
+  if (!iso) return fallback;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  return parsed.toLocaleString();
+}
+
+export function AgentTokensSection({
+  connected,
+  apps,
+  notify,
+}: {
+  connected: boolean;
+  apps: ApplicationDTO[];
+  notify: (msg: string, type?: "ok" | "err") => void;
+}) {
+  const [tokens, setTokens] = useState<AgentTokenDTO[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const [name, setName] = useState("");
+  const [scopeMode, setScopeMode] = useState<"selected" | "all">("selected");
+  const [selectedApps, setSelectedApps] = useState<string[]>([]);
+  const [daysInput, setDaysInput] = useState("90");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  // Kept strictly in component state; dropped immediately when closed or unmounted.
+  const [createdToken, setCreatedToken] = useState<CreateAgentTokenResponse | null>(null);
+  const [copiedPlaintext, setCopiedPlaintext] = useState(false);
+
+  const [revokeTarget, setRevokeTarget] = useState<AgentTokenDTO | null>(null);
+  const [revoking, setRevoking] = useState(false);
+
+  const loadTokens = async () => {
+    if (!connected) return;
+    setLoading(true);
+    setListError(null);
+    try {
+      const res = await getBridge().ListAgentTokens();
+      setTokens(res.items || []);
+    } catch (e) {
+      setListError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (connected) {
+      void loadTokens();
+    } else {
+      setTokens([]);
+      setCreatedToken(null);
+    }
+  }, [connected]);
+
+  useEffect(() => {
+    if (!revokeTarget) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && !revoking) {
+        setRevokeTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [revokeTarget, revoking]);
+
+  const parsedDays = Number(daysInput.trim());
+  const daysValid =
+    daysInput.trim() !== "" &&
+    Number.isInteger(parsedDays) &&
+    parsedDays >= 1 &&
+    parsedDays <= 365;
+
+  const canCreate =
+    connected &&
+    !creating &&
+    name.trim().length > 0 &&
+    daysValid &&
+    (scopeMode === "all" || selectedApps.length > 0);
+
+  const toggleAppSelection = (appName: string) => {
+    setSelectedApps((prev) =>
+      prev.includes(appName) ? prev.filter((item) => item !== appName) : [...prev, appName]
+    );
+  };
+
+  const handleCreate = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!canCreate) return;
+    setCreating(true);
+    setCreateError(null);
+    setCreatedToken(null);
+    setCopiedPlaintext(false);
+    try {
+      const res = await getBridge().CreateAgentToken({
+        name: name.trim(),
+        apps: scopeMode === "all" ? ["*"] : selectedApps,
+        expires_in_days: parsedDays,
+      });
+      setCreatedToken(res);
+      setName("");
+      setSelectedApps([]);
+      setScopeMode("selected");
+      setDaysInput("90");
+      notify(`Token de agente "${res.token.name}" creado.`);
+      await loadTokens();
+    } catch (e) {
+      const msg = extractErrorMessage(e);
+      setCreateError(msg);
+      notify(msg, "err");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleCopyPlaintext = async () => {
+    if (!createdToken?.plaintext) return;
+    try {
+      await navigator.clipboard.writeText(createdToken.plaintext);
+      setCopiedPlaintext(true);
+      notify("Token copiado al portapapeles.");
+    } catch {
+      notify("No se pudo copiar automáticamente; selecciona y copia el token manualmente.", "err");
+    }
+  };
+
+  const handleConfirmRevoke = async () => {
+    if (!revokeTarget || revoking) return;
+    setRevoking(true);
+    try {
+      await getBridge().RevokeAgentToken(revokeTarget.id);
+      notify(`Token "${revokeTarget.name}" revocado.`);
+      setRevokeTarget(null);
+      await loadTokens();
+    } catch (e) {
+      const msg = extractErrorMessage(e);
+      setListError(msg);
+      notify(msg, "err");
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  return (
+    <div id="agent-tokens-settings">
+      <Card className="p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Bot className="h-4 w-4 text-indigo-500" aria-hidden="true" />
+              Tokens de agentes
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Credenciales de solo lectura (<code className="font-mono">logs:read</code>) para que agentes MCP lean logs únicamente de las apps con acceso activado.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!connected || loading}
+            onClick={() => void loadTokens()}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+            Actualizar
+          </Button>
+        </div>
+
+        {createdToken && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Guarda este token ahora — se muestra una sola vez
+                </div>
+                <p className="text-xs text-slate-700 dark:text-slate-300">
+                  No se guarda en texto plano en <code className="font-mono">orbixd</code> ni en el navegador. Cuando cierres este aviso no podrás volver a verlo.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setCreatedToken(null);
+                  setCopiedPlaintext(false);
+                }}
+              >
+                Cerrar y ocultar
+              </Button>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <code className="flex-1 min-w-[240px] rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono text-xs break-all select-all">
+                {createdToken.plaintext}
+              </code>
+              <Button size="sm" variant="primary" onClick={() => void handleCopyPlaintext()}>
+                {copiedPlaintext ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" /> Copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Copiar token
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={handleCreate} className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Crear nuevo token de agente
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2">
+              <Label htmlFor="agent-token-name">Nombre del token *</Label>
+              <Input
+                id="agent-token-name"
+                value={name}
+                disabled={!connected || creating}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setCreateError(null);
+                }}
+                placeholder="p. ej. claude-code-local o ci-bot"
+                autoComplete="off"
+              />
+            </div>
+            <div>
+              <Label htmlFor="agent-token-days">Expiración en días (1–365) *</Label>
+              <Input
+                id="agent-token-days"
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                value={daysInput}
+                disabled={!connected || creating}
+                onChange={(e) => {
+                  setDaysInput(e.target.value);
+                  setCreateError(null);
+                }}
+              />
+              {!daysValid && (
+                <p className="mt-1 text-xs text-rose-500">Debe ser un número entero entre 1 y 365 días.</p>
+              )}
+            </div>
+          </div>
+
+          <fieldset className="space-y-2.5">
+            <legend className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Apps permitidas
+            </legend>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="agent-token-scope"
+                  checked={scopeMode === "selected"}
+                  disabled={!connected || creating}
+                  onChange={() => setScopeMode("selected")}
+                />
+                <span>Apps específicas</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="agent-token-scope"
+                  checked={scopeMode === "all"}
+                  disabled={!connected || creating}
+                  onChange={() => setScopeMode("all")}
+                />
+                <span>Todas las que tengan el acceso activado</span>
+              </label>
+            </div>
+
+            {scopeMode === "selected" && (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                {apps.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No hay aplicaciones registradas todavía. Puedes elegir &quot;Todas las que tengan el acceso activado&quot;.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto">
+                    {apps.map((app) => {
+                      const checkboxId = `agent-token-app-${app.id}`;
+                      return (
+                        <label
+                          key={app.id}
+                          htmlFor={checkboxId}
+                          className="flex items-center gap-2 text-xs cursor-pointer rounded px-2 py-1 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                        >
+                          <input
+                            id={checkboxId}
+                            type="checkbox"
+                            checked={selectedApps.includes(app.name)}
+                            disabled={!connected || creating}
+                            onChange={() => toggleAppSelection(app.name)}
+                          />
+                          <span className="font-mono text-slate-900 dark:text-slate-100 truncate">{app.name}</span>
+                          {!app.agent_log_access && (
+                            <span className="text-[11px] text-slate-400 shrink-0">(acceso off)</span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </fieldset>
+
+          {createError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300"
+            >
+              {createError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-xs text-slate-500">
+              Por defecto expira en 90 días (máximo 365 días; no hay tokens sin expiración).
+            </span>
+            <Button type="submit" disabled={!canCreate}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {creating ? "Creando..." : "Crear token"}
+            </Button>
+          </div>
+        </form>
+
+        {revokeTarget && (
+          <div
+            role="alertdialog"
+            aria-labelledby="revoke-token-title"
+            aria-describedby="revoke-token-desc"
+            className="rounded-xl border border-rose-500/50 bg-rose-500/10 p-4 space-y-2.5"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1.5 flex-1">
+                <div id="revoke-token-title" className="text-sm font-semibold text-rose-700 dark:text-rose-300">
+                  ¿Revocar el token &quot;{revokeTarget.name}&quot; ({revokeTarget.id})?
+                </div>
+                <p id="revoke-token-desc" className="text-xs text-slate-700 dark:text-slate-300">
+                  La revocación es inmediata e irreversible: corta cualquier seguimiento de logs abierto con este token e impide nuevas llamadas MCP.
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={revoking}
+                    onClick={() => void handleConfirmRevoke()}
+                  >
+                    {revoking ? "Revocando..." : "Confirmar revocación"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={revoking}
+                    onClick={() => setRevokeTarget(null)}
+                  >
+                    Cancelar
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {listError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300"
+          >
+            No se pudo cargar la lista de tokens: {listError}
+          </div>
+        )}
+
+        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 dark:bg-slate-900/60 uppercase text-slate-500 border-b">
+              <tr>
+                <th className="px-3 py-2.5">Nombre</th>
+                <th className="px-3 py-2.5">ID</th>
+                <th className="px-3 py-2.5">Apps</th>
+                <th className="px-3 py-2.5">Estado</th>
+                <th className="px-3 py-2.5">Expiración</th>
+                <th className="px-3 py-2.5">Último uso</th>
+                <th className="px-3 py-2.5 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {loading && tokens.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-3 py-6 text-center text-slate-500">
+                    Cargando tokens de agentes...
+                  </td>
+                </tr>
+              ) : tokens.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-3 py-6 text-center text-slate-500">
+                    No hay tokens de agentes creados todavía.
+                  </td>
+                </tr>
+              ) : (
+                tokens.map((token) => {
+                  const st = formatTokenStatus(token.status);
+                  const isActive = token.status.toLowerCase() === "active";
+                  return (
+                    <tr key={token.id} className="align-top">
+                      <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-100 break-words">
+                        {token.name}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {token.id}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {token.all_apps ? (
+                          <span className="text-slate-700 dark:text-slate-300">
+                            todas las que tengan el acceso activado
+                          </span>
+                        ) : token.apps && token.apps.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {token.apps.map((appName) => (
+                              <Badge key={appName} tone="neutral" className="font-mono text-[11px]">
+                                {appName}
+                              </Badge>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <Badge tone={st.tone}>{st.label}</Badge>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {formatTokenDate(token.expires_at)}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {formatTokenDate(token.last_used_at, "Nunca")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        {isActive ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-rose-500 hover:text-rose-400"
+                            disabled={revoking}
+                            onClick={() => setRevokeTarget(token)}
+                          >
+                            <Ban className="h-3.5 w-3.5" aria-hidden="true" /> Revocar
+                          </Button>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 export function SettingsView({
   conn,
+  apps = [],
   tunnel,
   godaddy,
   proxyStatus,
@@ -584,6 +1082,7 @@ export function SettingsView({
   notify,
 }: {
   conn: ConnectionInfo | null;
+  apps?: ApplicationDTO[];
   tunnel: TunnelStatusDTO | null;
   godaddy: GoDaddyStatusDTO | null;
   proxyStatus?: ProxyStatusDTO | null;
@@ -1453,6 +1952,8 @@ export function SettingsView({
           {busy ? "Saving..." : "Save GoDaddy / Direct HTTPS Settings"}
         </Button>
       </Card>
+
+      <AgentTokensSection connected={Boolean(conn?.connected)} apps={apps} notify={notify} />
     </div>
   );
 }

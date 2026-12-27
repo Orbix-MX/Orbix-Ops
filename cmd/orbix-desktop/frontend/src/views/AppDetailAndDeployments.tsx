@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   CheckCircle2,
   Globe,
   KeyRound,
+  Loader2,
   Pencil,
   Play,
   RefreshCw,
@@ -26,6 +28,7 @@ import {
   ProxyStatusDTO,
   TunnelStatusDTO,
   WebhookStatusResponse,
+  extractErrorMessage,
   formatBytes,
   formatExposeMode,
   formatUptime,
@@ -85,6 +88,7 @@ export function AppDetailView({
   onBack,
   onEditDraft,
   onRefreshApps,
+  onAppUpdated,
   notify,
 }: {
   app: ApplicationDTO;
@@ -95,6 +99,7 @@ export function AppDetailView({
   onBack: () => void;
   onEditDraft: (app: ApplicationDTO) => void;
   onRefreshApps: () => void;
+  onAppUpdated?: (updated: ApplicationDTO) => void;
   notify: (msg: string, type?: "ok" | "err") => void;
 }) {
   const isLocal = app.source_type === "local";
@@ -198,6 +203,12 @@ export function AppDetailView({
               {!app.is_draft && (
                 <Badge tone={statusTone(metrics?.status || app.status || "stopped")}>
                   {metrics?.status || app.status || "stopped"}
+                </Badge>
+              )}
+              {app.agent_log_access && (
+                <Badge tone="info" className="gap-1" title="Acceso de agentes a logs activado">
+                  <Bot className="h-3 w-3" aria-hidden="true" />
+                  Logs agentes
                 </Badge>
               )}
             </div>
@@ -498,7 +509,14 @@ export function AppDetailView({
         </Card>
       )}
 
-      {tab === "logs" && <LogsView apps={[app]} lockedApp={app.name} notify={notify} />}
+      {tab === "logs" && (
+        <LogsView
+          apps={[app]}
+          lockedApp={app.name}
+          notify={notify}
+          onAppUpdated={onAppUpdated}
+        />
+      )}
 
       {tab === "env" && (
         <Card className="p-5 space-y-4">
@@ -895,22 +913,83 @@ export function LogsView({
   apps,
   lockedApp,
   notify,
+  onAppUpdated,
 }: {
   apps: ApplicationDTO[];
   lockedApp?: string;
   notify: (msg: string, type?: "ok" | "err") => void;
+  onAppUpdated?: (updated: ApplicationDTO) => void;
 }) {
   const [selected, setSelected] = useState(lockedApp || apps[0]?.name || "");
   const [streamFilter, setStreamFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [entries, setEntries] = useState<LogEntryDTO[]>([]);
   const [streaming, setStreaming] = useState(true);
+  const [accessPending, setAccessPending] = useState(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [confirmedAccess, setConfirmedAccess] = useState<{ appId: string; enabled: boolean } | null>(null);
+  const activeAppIdRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (lockedApp) setSelected(lockedApp);
     else if (!selected && apps[0]) setSelected(apps[0].name);
   }, [apps, lockedApp]);
+
+  const currentApp = apps.find((a) => a.name === selected) || null;
+  activeAppIdRef.current = currentApp?.id ?? null;
+
+  useEffect(() => {
+    setAccessError(null);
+    setConfirmedAccess((prev) => (prev && currentApp && prev.appId === currentApp.id ? prev : null));
+  }, [currentApp?.id]);
+
+  useEffect(() => {
+    if (
+      currentApp &&
+      confirmedAccess &&
+      confirmedAccess.appId === currentApp.id &&
+      Boolean(currentApp.agent_log_access) === confirmedAccess.enabled
+    ) {
+      setConfirmedAccess(null);
+    }
+  }, [currentApp?.id, currentApp?.agent_log_access, confirmedAccess]);
+
+  const agentLogAccessEnabled =
+    currentApp && confirmedAccess && confirmedAccess.appId === currentApp.id
+      ? confirmedAccess.enabled
+      : Boolean(currentApp?.agent_log_access);
+
+  const handleToggleAgentLogAccess = async () => {
+    if (!currentApp || accessPending) return;
+    const targetAppId = currentApp.id;
+    const targetAppName = currentApp.name;
+    const nextEnabled = !agentLogAccessEnabled;
+
+    setAccessPending(true);
+    setAccessError(null);
+    try {
+      const updated = await getBridge().SetAgentLogAccess(targetAppName, nextEnabled);
+      const serverConfirmed = Boolean(updated.agent_log_access);
+      if (activeAppIdRef.current === targetAppId) {
+        setConfirmedAccess({ appId: targetAppId, enabled: serverConfirmed });
+      }
+      onAppUpdated?.(updated);
+      notify(
+        serverConfirmed
+          ? `Acceso de agentes a logs activado para "${updated.name}".`
+          : `Acceso de agentes a logs desactivado para "${updated.name}".`
+      );
+    } catch (e) {
+      const msg = extractErrorMessage(e);
+      if (activeAppIdRef.current === targetAppId) {
+        setAccessError(msg);
+      }
+      notify(msg, "err");
+    } finally {
+      setAccessPending(false);
+    }
+  };
 
   useEffect(() => {
     if (!selected) return;
@@ -942,9 +1021,85 @@ export function LogsView({
   return (
     <div className="space-y-4">
       {!lockedApp && <h1 className="text-2xl font-semibold tracking-tight">Live Logs (SSE)</h1>}
+
+      {currentApp && (
+        <Card className="p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <button
+                type="button"
+                id="agent-log-access-switch"
+                role="switch"
+                aria-checked={agentLogAccessEnabled}
+                aria-busy={accessPending}
+                aria-labelledby="agent-log-access-label"
+                aria-describedby="agent-log-access-warning"
+                disabled={accessPending}
+                onClick={handleToggleAgentLogAccess}
+                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/50 disabled:opacity-60 disabled:cursor-not-allowed ${
+                  agentLogAccessEnabled
+                    ? "bg-indigo-600 border-indigo-600"
+                    : "bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                    agentLogAccessEnabled ? "translate-x-5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label
+                    id="agent-log-access-label"
+                    htmlFor="agent-log-access-switch"
+                    className="text-sm font-medium text-slate-900 dark:text-slate-100 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Bot className="h-4 w-4 text-indigo-500" aria-hidden="true" />
+                    Permitir que agentes lean los logs
+                  </label>
+                  <Badge tone={agentLogAccessEnabled ? "success" : "neutral"}>
+                    {agentLogAccessEnabled ? "Activado" : "Desactivado"}
+                  </Badge>
+                  {accessPending && (
+                    <span className="inline-flex items-center gap-1 text-xs text-indigo-600 dark:text-indigo-400">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      Guardando...
+                    </span>
+                  )}
+                </div>
+                <p
+                  id="agent-log-access-warning"
+                  className="text-xs text-amber-700 dark:text-amber-300 flex items-start gap-1.5"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Aviso: los logs pueden contener datos sensibles. Solo los agentes con un token válido y este acceso activado podrán leerlos; al desactivarlo se cortan los seguimientos abiertos de inmediato.
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {accessError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300"
+            >
+              No se pudo actualizar el acceso de agentes para <strong className="font-mono">{currentApp.name}</strong>: {accessError}
+            </div>
+          )}
+        </Card>
+      )}
+
       <div className="flex flex-wrap gap-2 items-center">
         {!lockedApp && (
-          <Select value={selected} onChange={(e) => setSelected(e.target.value)} className="w-52">
+          <Select
+            aria-label="Seleccionar aplicación"
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+            className="w-52"
+          >
             {apps.map((a) => (
               <option key={a.id} value={a.name}>
                 {a.name}
@@ -952,7 +1107,12 @@ export function LogsView({
             ))}
           </Select>
         )}
-        <Select value={streamFilter} onChange={(e) => setStreamFilter(e.target.value)} className="w-36">
+        <Select
+          aria-label="Filtrar stream de logs"
+          value={streamFilter}
+          onChange={(e) => setStreamFilter(e.target.value)}
+          className="w-36"
+        >
           <option value="all">All streams</option>
           <option value="stdout">stdout</option>
           <option value="stderr">stderr</option>
@@ -960,6 +1120,7 @@ export function LogsView({
           <option value="system">system</option>
         </Select>
         <Input
+          aria-label="Buscar en los logs"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter log lines..."
