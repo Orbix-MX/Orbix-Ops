@@ -193,6 +193,16 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	)
 
 	appSvc := service.NewApplicationService(store, store, logger)
+	// The registry always exists so that disabling access or revoking a token has one place to notify.
+	agentSessions := service.NewAgentSessionRegistry(nil)
+	appSvc.SetAgentAccessNotifier(agentSessions)
+	agentTokenSvc := service.NewAgentTokenService(service.AgentTokenServiceConfig{
+		Repo:     store,
+		Apps:     appSvc,
+		Audit:    store,
+		Notifier: agentSessions,
+		Logger:   logger,
+	})
 	sysSvc := service.NewSystemService(store, cfg.DataDir, cfg.AdminAddr)
 	envSvc := service.NewEnvService(appSvc, store, secretMgr, store, logger)
 	// Nginx bridge (Linux only; on other platforms Status reports Supported=false).
@@ -280,11 +290,9 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	jobWorker.Start(ctx)
 	updateSvc.Start(ctx)
 
-	// Opt-in MCP listener for AI agents. A nil verifier keeps it closed.
-	agentSessions := service.NewAgentSessionRegistry(nil)
-	var agentVerifier service.AgentTokenVerifier
-	mcpListener := startMCPListener(cfg.MCP, api.MCPServerDeps{
-		Verifier:    agentVerifier,
+	// Opt-in MCP listener for AI agents.
+	mcpListener, agentSessionMgr := startMCPListener(cfg.MCP, api.MCPServerDeps{
+		Verifier:    agentTokenSvc,
 		Sessions:    agentSessions,
 		Apps:        appSvc,
 		Deployments: deploySvc,
@@ -307,6 +315,9 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Runtimes:   runtimeReg,
 		Logs:       logMgr,
 		Logger:     logger,
+
+		AgentTokens:   agentTokenSvc,
+		AgentSessions: agentSessionMgr,
 	})
 	webhookAPI := api.NewWebhookServer(webhookSvc, logger)
 
@@ -434,14 +445,18 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 }
 
 // startMCPListener starts the MCP endpoint when it is enabled. Any problem is logged and leaves only
-// this listener off: deployments and administration must not depend on agent access.
-func startMCPListener(cfg config.MCPConfig, deps api.MCPServerDeps) *api.MCPListener {
+// this listener off: deployments and administration must not depend on agent access. The session
+// manager is a nil interface when the listener is off, which the Admin API reports as MCP disabled.
+func startMCPListener(cfg config.MCPConfig, deps api.MCPServerDeps) (*api.MCPListener, service.AgentSessionManager) {
 	listener, err := api.StartMCPListener(cfg, deps)
 	if err != nil {
 		deps.Logger.Error("mcp listener not started", slog.String("error", err.Error()))
-		return nil
+		return nil, nil
 	}
-	return listener
+	if listener == nil {
+		return nil, nil
+	}
+	return listener, deps.Sessions
 }
 
 func stopMCPListener(listener *api.MCPListener, logger *slog.Logger) {
