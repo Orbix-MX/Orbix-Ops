@@ -21,31 +21,35 @@ import (
 const maxRequestBodyBytes = 1 << 20 // 1 MiB
 
 type AdminServerDeps struct {
-	AdminToken string
-	Apps       *service.ApplicationService
-	System     *service.SystemService
-	Env        *service.EnvService
-	Deploy     *service.DeploymentService
-	Network    *service.NetworkService
-	Webhooks   *service.WebhookService
-	Updates    *service.UpdateService
-	Runtimes   *rt.Registry
-	Logs       *logs.Manager
-	Logger     *slog.Logger
+	AgentTokens   *service.AgentTokenService
+	AgentSessions service.AgentSessionManager
+	AdminToken    string
+	Apps          *service.ApplicationService
+	System        *service.SystemService
+	Env           *service.EnvService
+	Deploy        *service.DeploymentService
+	Network       *service.NetworkService
+	Webhooks      *service.WebhookService
+	Updates       *service.UpdateService
+	Runtimes      *rt.Registry
+	Logs          *logs.Manager
+	Logger        *slog.Logger
 }
 
 type AdminServer struct {
-	router   *chi.Mux
-	apps     *service.ApplicationService
-	system   *service.SystemService
-	env      *service.EnvService
-	deploy   *service.DeploymentService
-	network  *service.NetworkService
-	webhooks *service.WebhookService
-	updates  *service.UpdateService
-	runtimes *rt.Registry
-	logs     *logs.Manager
-	logger   *slog.Logger
+	agentTokens   *service.AgentTokenService
+	agentSessions service.AgentSessionManager
+	router        *chi.Mux
+	apps          *service.ApplicationService
+	system        *service.SystemService
+	env           *service.EnvService
+	deploy        *service.DeploymentService
+	network       *service.NetworkService
+	webhooks      *service.WebhookService
+	updates       *service.UpdateService
+	runtimes      *rt.Registry
+	logs          *logs.Manager
+	logger        *slog.Logger
 }
 
 func NewAdminServer(deps AdminServerDeps) *AdminServer {
@@ -54,17 +58,19 @@ func NewAdminServer(deps AdminServerDeps) *AdminServer {
 		logger = slog.Default()
 	}
 	s := &AdminServer{
-		router:   chi.NewRouter(),
-		apps:     deps.Apps,
-		system:   deps.System,
-		env:      deps.Env,
-		deploy:   deps.Deploy,
-		network:  deps.Network,
-		webhooks: deps.Webhooks,
-		updates:  deps.Updates,
-		runtimes: deps.Runtimes,
-		logs:     deps.Logs,
-		logger:   logger,
+		agentTokens:   deps.AgentTokens,
+		agentSessions: deps.AgentSessions,
+		router:        chi.NewRouter(),
+		apps:          deps.Apps,
+		system:        deps.System,
+		env:           deps.Env,
+		deploy:        deps.Deploy,
+		network:       deps.Network,
+		webhooks:      deps.Webhooks,
+		updates:       deps.Updates,
+		runtimes:      deps.Runtimes,
+		logs:          deps.Logs,
+		logger:        logger,
 	}
 
 	r := s.router
@@ -82,6 +88,11 @@ func NewAdminServer(deps AdminServerDeps) *AdminServer {
 }
 
 func (s *AdminServer) registerV1Routes(r chi.Router) {
+	r.Get("/agent-tokens", s.handleListAgentTokens)
+	r.Post("/agent-tokens", s.handleCreateAgentToken)
+	r.Delete("/agent-tokens/{id}", s.handleRevokeAgentToken)
+	r.Get("/agent-sessions", s.handleListAgentSessions)
+	r.Delete("/agent-sessions/{id}", s.handleDisconnectAgentSession)
 	r.Get("/system/health", s.handleSystemHealth)
 	r.Get("/system/info", s.handleSystemInfo)
 	r.Post("/system/backup", s.handleSystemBackup)
@@ -95,6 +106,7 @@ func (s *AdminServer) registerV1Routes(r chi.Router) {
 	r.Route("/apps", func(r chi.Router) {
 		r.Get("/", s.handleListApps)
 		r.Post("/", s.handleCreateApp)
+		r.Put("/{idOrName}/agent-log-access", s.handleSetAgentLogAccess)
 		r.Get("/{idOrName}", s.handleGetApp)
 		r.Patch("/{idOrName}", s.handleUpdateApp)
 		r.Delete("/{idOrName}", s.handleDeleteApp)
@@ -491,6 +503,7 @@ func (s *AdminServer) toApplicationDTO(app core.Application) contracts.Applicati
 		Port:               port,
 		ActiveDeploymentID: app.ActiveDeploymentID,
 		AutoDeploy:         app.AutoDeploy,
+		AgentLogAccess:     app.AgentLogAccess,
 		KeepReleases:       app.KeepReleases,
 		IsDraft:            app.IsDraft,
 		DeployReady:        len(valErrDTOs) == 0,
