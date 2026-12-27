@@ -519,6 +519,66 @@ func (a *DesktopApp) TailLogs(idOrName string, tail int) (contracts.LogTailRespo
 	return cli.TailLogs(ctx, idOrName, tail)
 }
 
+func (a *DesktopApp) SetAgentLogAccess(idOrName string, enabled bool) (contracts.ApplicationDTO, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.ApplicationDTO{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.SetAgentLogAccess(ctx, idOrName, enabled)
+}
+
+func (a *DesktopApp) ListAgentTokens() (contracts.AgentTokenListResponse, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.AgentTokenListResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.ListAgentTokens(ctx)
+}
+
+func (a *DesktopApp) CreateAgentToken(req contracts.CreateAgentTokenRequest) (contracts.CreateAgentTokenResponse, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.CreateAgentTokenResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.CreateAgentToken(ctx, req)
+}
+
+func (a *DesktopApp) RevokeAgentToken(tokenID string) error {
+	cli, err := a.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.RevokeAgentToken(ctx, tokenID)
+}
+
+func (a *DesktopApp) ListAgentSessions() (contracts.AgentSessionListResponse, error) {
+	cli, err := a.client()
+	if err != nil {
+		return contracts.AgentSessionListResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.ListAgentSessions(ctx)
+}
+
+func (a *DesktopApp) DisconnectAgentSession(sessionID string) error {
+	cli, err := a.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.DisconnectAgentSession(ctx, sessionID)
+}
+
 // StartLogStream opens a live SSE log stream from orbixd and emits "orbix:log" Wails events.
 func (a *DesktopApp) StartLogStream(idOrName string, tail int) error {
 	cli, err := a.client()

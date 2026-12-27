@@ -65,10 +65,10 @@ export function Badge({
   tone = "neutral",
   children,
   className,
-}: {
+  ...props
+}: React.HTMLAttributes<HTMLSpanElement> & {
   tone?: "success" | "warn" | "danger" | "info" | "neutral";
   children: React.ReactNode;
-  className?: string;
 }) {
   const tones = {
     success:
@@ -82,6 +82,7 @@ export function Badge({
   };
   return (
     <span
+      {...props}
       className={cn(
         "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
         tones[tone],
@@ -126,12 +127,11 @@ export function Select({
 export function Label({
   className,
   children,
-}: {
-  className?: string;
-  children: React.ReactNode;
-}) {
+  ...props
+}: React.LabelHTMLAttributes<HTMLLabelElement>) {
   return (
     <label
+      {...props}
       className={cn(
         "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5",
         className

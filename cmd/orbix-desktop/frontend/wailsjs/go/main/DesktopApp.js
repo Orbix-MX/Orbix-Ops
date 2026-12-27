@@ -14,6 +14,10 @@ export function ConfigureWebhook(arg1, arg2) {
   return window['go']['main']['DesktopApp']['ConfigureWebhook'](arg1, arg2);
 }
 
+export function CreateAgentToken(arg1) {
+  return window['go']['main']['DesktopApp']['CreateAgentToken'](arg1);
+}
+
 export function CreateApp(arg1) {
   return window['go']['main']['DesktopApp']['CreateApp'](arg1);
 }
@@ -32,6 +36,10 @@ export function DeleteEnv(arg1, arg2) {
 
 export function DeployApp(arg1) {
   return window['go']['main']['DesktopApp']['DeployApp'](arg1);
+}
+
+export function DisconnectAgentSession(arg1) {
+  return window['go']['main']['DesktopApp']['DisconnectAgentSession'](arg1);
 }
 
 export function GetApp(arg1) {
@@ -74,6 +82,14 @@ export function GetWebhookStatus(arg1) {
   return window['go']['main']['DesktopApp']['GetWebhookStatus'](arg1);
 }
 
+export function ListAgentSessions() {
+  return window['go']['main']['DesktopApp']['ListAgentSessions']();
+}
+
+export function ListAgentTokens() {
+  return window['go']['main']['DesktopApp']['ListAgentTokens']();
+}
+
 export function ListApps() {
   return window['go']['main']['DesktopApp']['ListApps']();
 }
@@ -106,8 +122,16 @@ export function RestartApp(arg1) {
   return window['go']['main']['DesktopApp']['RestartApp'](arg1);
 }
 
+export function RevokeAgentToken(arg1) {
+  return window['go']['main']['DesktopApp']['RevokeAgentToken'](arg1);
+}
+
 export function RollbackApp(arg1, arg2) {
   return window['go']['main']['DesktopApp']['RollbackApp'](arg1, arg2);
+}
+
+export function SetAgentLogAccess(arg1, arg2) {
+  return window['go']['main']['DesktopApp']['SetAgentLogAccess'](arg1, arg2);
 }
 
 export function SetAppGitToken(arg1, arg2) {
