@@ -5,6 +5,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+---
+
+## [v0.4.0-beta.3] - 2026-12-26
+
+> Pre-release: filtro por ruta en webhooks de GitHub para monorepos. Incluye una migración SQLite nueva.
+
 ### Added
 - **Filtro por ruta en webhooks de GitHub (monorepos)**: cada app puede declarar `watch_paths`
   (`dir/**`, `archivo.json`, `dir/*.ts`); un push a la rama solo despliega si toca alguna ruta. Sin
@@ -18,6 +24,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
   - `orbix-desktop` / UI web: campo "Watch Paths" y botón "Save Paths" en la pestaña CI/CD Webhook.
 - **Migración SQLite `0009_webhook_watch_paths`**: columna `applications.watch_paths` (JSON, por
   defecto `[]`); reversible.
+
+### Docs
+- `docs/guides/OPERATIONS.md` y `openapi.yaml`: configuración de `watch_paths` y el nuevo endpoint.
+
+### Impacto
+- `orbixd`: aplica la migración `0009` al arrancar. Las apps existentes quedan sin filtro.
+- `orbix` CLI y `orbix-desktop`: nuevos comandos y campo; conviene actualizarlos junto con el daemon.
+- Helper `orbix-nginx-reload`: sin cambios, no hace falta reinstalarlo.
+
+### Notas
+- Los pushes de más de 20 commits despliegan todas las apps filtradas (umbral conservador).
 
 ---
 
