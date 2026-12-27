@@ -193,6 +193,16 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	)
 
 	appSvc := service.NewApplicationService(store, store, logger)
+	// The registry always exists so that disabling access or revoking a token has one place to notify.
+	agentSessions := service.NewAgentSessionRegistry(nil)
+	appSvc.SetAgentAccessNotifier(agentSessions)
+	agentTokenSvc := service.NewAgentTokenService(service.AgentTokenServiceConfig{
+		Repo:     store,
+		Apps:     appSvc,
+		Audit:    store,
+		Notifier: agentSessions,
+		Logger:   logger,
+	})
 	sysSvc := service.NewSystemService(store, cfg.DataDir, cfg.AdminAddr)
 	envSvc := service.NewEnvService(appSvc, store, secretMgr, store, logger)
 	// Nginx bridge (Linux only; on other platforms Status reports Supported=false).
@@ -280,6 +290,19 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	jobWorker.Start(ctx)
 	updateSvc.Start(ctx)
 
+	// Opt-in MCP listener for AI agents.
+	mcpListener, agentSessionMgr := startMCPListener(cfg.MCP, api.MCPServerDeps{
+		Verifier:    agentTokenSvc,
+		Sessions:    agentSessions,
+		Apps:        appSvc,
+		Deployments: deploySvc,
+		Logs:        logMgr,
+		Audit:       store,
+		Logger:      logger,
+	})
+	// Covers every return path and runs before the deferred db.Close, so pending audit is written.
+	defer stopMCPListener(mcpListener, logger)
+
 	adminAPI := api.NewAdminServer(api.AdminServerDeps{
 		AdminToken: token,
 		Apps:       appSvc,
@@ -292,6 +315,9 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Runtimes:   runtimeReg,
 		Logs:       logMgr,
 		Logger:     logger,
+
+		AgentTokens:   agentTokenSvc,
+		AgentSessions: agentSessionMgr,
 	})
 	webhookAPI := api.NewWebhookServer(webhookSvc, logger)
 
@@ -360,11 +386,17 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		webListenAddr = webLn.Addr().String()
 	}
 
+	mcpListenAddr := "disabled"
+	if mcpListener != nil {
+		mcpListenAddr = mcpListener.Addr().String()
+	}
+
 	logger.Info("orbixd started",
 		slog.String("version", core.Version),
 		slog.String("admin_addr", ln.Addr().String()),
 		slog.String("webhook_addr", whLn.Addr().String()),
 		slog.String("web_addr", webListenAddr),
+		slog.String("mcp_addr", mcpListenAddr),
 		slog.String("caddy_proxy_addr", cfg.CaddyProxyAddr),
 		slog.String("data_dir", cfg.DataDir),
 		slog.String("db_path", cfg.DBPath()),
@@ -394,6 +426,7 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		logger.Info("shutdown signal received; stopping updater, worker, managed applications, proxy, tunnel, and HTTP listeners")
 		updateSvc.Stop()
 		jobWorker.Stop()
+		stopMCPListener(mcpListener, logger)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		procMgr.ShutdownAll(shutdownCtx)
@@ -408,6 +441,29 @@ func runDaemon(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return nil
 	case err := <-errCh:
 		return err
+	}
+}
+
+// startMCPListener starts the MCP endpoint when it is enabled. Any problem is logged and leaves only
+// this listener off: deployments and administration must not depend on agent access. The session
+// manager is a nil interface when the listener is off, which the Admin API reports as MCP disabled.
+func startMCPListener(cfg config.MCPConfig, deps api.MCPServerDeps) (*api.MCPListener, service.AgentSessionManager) {
+	listener, err := api.StartMCPListener(cfg, deps)
+	if err != nil {
+		deps.Logger.Error("mcp listener not started", slog.String("error", err.Error()))
+		return nil, nil
+	}
+	if listener == nil {
+		return nil, nil
+	}
+	return listener, deps.Sessions
+}
+
+func stopMCPListener(listener *api.MCPListener, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := listener.Shutdown(ctx); err != nil {
+		logger.Warn("mcp listener did not stop cleanly", slog.String("error", err.Error()))
 	}
 }
 

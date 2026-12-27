@@ -23,6 +23,8 @@ type Entry struct {
 	Timestamp time.Time `json:"timestamp"`
 	Stream    string    `json:"stream"` // stdout, stderr, deploy, system
 	Message   string    `json:"message"`
+	// Seq orders the live entries of one app within this process. It is 0 for entries read from disk.
+	Seq uint64 `json:"-"`
 }
 
 // Manager handles rotating per-app log files, secret redaction, historical tail, and live SSE pub/sub.
@@ -35,6 +37,10 @@ type Manager struct {
 	fileLocks   map[string]*sync.Mutex
 	secrets     map[string][]string // appID -> secret strings sorted longest-first
 	subscribers map[string]map[chan Entry]struct{}
+
+	bootID   [bootIDLen]byte // random per process, part of every live cursor
+	live     map[string]*liveLog
+	seqFloor uint64 // highest Seq of any released live buffer
 }
 
 func NewManager(baseDir string, maxBytes int64, maxBackups int) *Manager {
@@ -51,6 +57,8 @@ func NewManager(baseDir string, maxBytes int64, maxBackups int) *Manager {
 		fileLocks:   make(map[string]*sync.Mutex),
 		secrets:     make(map[string][]string),
 		subscribers: make(map[string]map[chan Entry]struct{}),
+		bootID:      newBootID(),
+		live:        make(map[string]*liveLog),
 	}
 }
 
@@ -94,6 +102,10 @@ func (m *Manager) Redact(appID, text string) string {
 
 func (m *Manager) Append(appID, stream, message string, deployLogFile string) {
 	redacted := m.Redact(appID, strings.TrimRight(message, "\r\n"))
+
+	live := m.lockAppend(appID)
+	defer live.appendMu.Unlock()
+
 	entry := Entry{
 		Timestamp: time.Now().UTC(),
 		Stream:    stream,
@@ -109,7 +121,7 @@ func (m *Manager) Append(appID, stream, message string, deployLogFile string) {
 		}
 	}
 
-	m.publish(appID, entry)
+	m.publish(appID, live.push(entry))
 }
 
 // NewStreamWriter returns a line-buffered io.Writer that redacts secrets,
