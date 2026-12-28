@@ -5,6 +5,31 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Unreleased]
 
+### Added
+- **Acceso de agentes de IA a los logs por MCP (solo lectura)**: `orbixd` incluye un servidor MCP
+  opcional en `127.0.0.1:9093/mcp`, apagado por defecto, con las herramientas `list_log_apps`,
+  `get_logs`, `follow_logs` y `get_deployment_log`. Se activa con `orbix mcp configure --enable` y
+  un reinicio de `orbixd`.
+- **Permiso por app**: `orbix apps agent-logs enable|disable|status` o el interruptor en Live Logs.
+  Está apagado en todas las apps, también en las existentes. No afecta `orbix logs` ni Live Logs.
+- **Tokens de agente**: `orbix agents tokens create|list|revoke` o Server Settings. Cada token tiene
+  lista de apps (o `*`) y expiración (90 días por defecto, máximo 1 año), y se muestra una sola vez.
+- **Agentes conectados**: vista nueva, contador en el Dashboard y `orbix agents sessions
+  list|disconnect`, con la actividad de las últimas 24 horas.
+
+### Security
+- Apagar el permiso de una app o revocar un token corta las lecturas abiertas. El token de admin no
+  sirve en el MCP.
+- Los logs se entregan a los agentes marcados como datos no confiables, sin secuencias de terminal ni
+  texto invisible y con una redacción extra de credenciales. Un agente podría aun así seguir
+  instrucciones escritas en un log: dale permisos mínimos (ver `docs/architecture/SECURITY.md`).
+
+### Impacto
+- `orbixd`: listener nuevo solo si se activa; dependencia nueva `modelcontextprotocol/go-sdk`.
+- `orbix` CLI: comandos `apps agent-logs`, `agents` y `mcp`.
+- `orbix-desktop` y Web UI: interruptor, tokens y vista de agentes.
+- SQLite: migraciones `0010_agent_log_access` y `0011_agent_tokens`, automáticas al arrancar.
+
 ---
 
 ## [v0.4.0-beta.4] - 2026-12-26

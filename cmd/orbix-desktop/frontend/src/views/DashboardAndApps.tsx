@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bot,
   Box,
   CheckCircle2,
   Cpu,
@@ -21,6 +22,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  AgentSessionListResponse,
   ApplicationDTO,
   DomainDTO,
   EnvVarDTO,
@@ -45,8 +47,10 @@ export function DashboardView({
   domains,
   tunnel,
   proxyStatus,
+  agentSessions,
   onSelectApp,
   onNewApp,
+  onOpenAgents,
   onRefresh,
 }: {
   sysInfo: SystemInfoResponse | null;
@@ -54,8 +58,10 @@ export function DashboardView({
   domains: DomainDTO[];
   tunnel: TunnelStatusDTO | null;
   proxyStatus?: ProxyStatusDTO | null;
+  agentSessions?: AgentSessionListResponse | null;
   onSelectApp: (app: ApplicationDTO) => void;
   onNewApp: () => void;
+  onOpenAgents?: () => void;
   onRefresh: () => void;
 }) {
   const runningCount = apps.filter((a) => (a.status || "stopped") === "running").length;
@@ -81,7 +87,7 @@ export function DashboardView({
       </div>
 
       {/* Top KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         <Card className="p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
             <span>APPLICATIONS</span>
@@ -134,6 +140,38 @@ export function DashboardView({
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold">{formatUptime(sysInfo?.uptime_sec || 0)}</span>
             <span className="text-xs text-slate-500">{sysInfo?.version || ""}</span>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
+            <span>AGENTES CONECTADOS</span>
+            <Bot className="h-4 w-4 text-indigo-500" aria-hidden="true" />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2 flex-wrap">
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="text-2xl font-bold">
+                {agentSessions ? agentSessions.connected_count : "-"}
+              </span>
+              {!agentSessions ? (
+                <Badge tone="neutral">Sin datos</Badge>
+              ) : !agentSessions.mcp_enabled ? (
+                <Badge tone="neutral">MCP desactivado</Badge>
+              ) : (
+                <Badge tone={agentSessions.connected_count > 0 ? "success" : "neutral"}>
+                  {agentSessions.connected_count > 0 ? "MCP activo" : "En espera"}
+                </Badge>
+              )}
+            </div>
+            {onOpenAgents && (
+              <button
+                type="button"
+                onClick={onOpenAgents}
+                className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline focus:outline-none focus:ring-2 focus:ring-indigo-500/40 rounded"
+              >
+                Ver
+              </button>
+            )}
           </div>
         </Card>
       </div>
@@ -201,6 +239,12 @@ export function DashboardView({
                         {!isAppDeployReady(app) && <Badge tone="danger">incomplete</Badge>}
                         {!app.is_draft && (
                           <Badge tone={statusTone(app.status || "stopped")}>{app.status || "stopped"}</Badge>
+                        )}
+                        {app.agent_log_access && (
+                          <Badge tone="info" className="gap-1" title="Acceso de agentes a logs activado">
+                            <Bot className="h-3 w-3" aria-hidden="true" />
+                            Logs agentes
+                          </Badge>
                         )}
                         {app.desired_state === "running" && (app.status || "stopped") !== "running" && (
                           <Badge tone="warn">desired: running</Badge>
@@ -363,6 +407,12 @@ export function ApplicationsView({
                       </button>
                       {isLocal && <Badge tone="neutral">local</Badge>}
                       {app.is_draft && <Badge tone="warn">draft</Badge>}
+                      {app.agent_log_access && (
+                        <Badge tone="info" className="gap-1" title="Acceso de agentes a logs activado">
+                          <Bot className="h-3 w-3" aria-hidden="true" />
+                          Logs agentes
+                        </Badge>
+                      )}
                     </div>
                     <div className="text-xs text-slate-500 font-mono truncate max-w-xs">
                       {isLocal

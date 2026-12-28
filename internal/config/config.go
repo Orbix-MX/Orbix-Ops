@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ const (
 	DefaultAdminAddr          = "127.0.0.1:9090"
 	DefaultWebhookAddr        = "127.0.0.1:9091"
 	DefaultWebAddr            = "127.0.0.1:9092"
+	DefaultMCPAddr            = "127.0.0.1:9093"
 	DefaultWebUsername        = "admin"
 	DefaultWebSessionTTLHours = 12
 	DefaultCaddyAdminAddr     = "127.0.0.1:2019"
@@ -32,6 +34,8 @@ const (
 	EnvWebPassword            = "ORBIX_WEB_PASSWORD"
 	EnvWebAllowedHosts        = "ORBIX_WEB_ALLOWED_HOSTS"
 	EnvWebTrustProxy          = "ORBIX_WEB_TRUST_PROXY"
+	EnvMCPEnabled             = "ORBIX_MCP_ENABLED"
+	EnvMCPAddr                = "ORBIX_MCP_ADDR"
 )
 
 type WebConfig struct {
@@ -44,6 +48,31 @@ type WebConfig struct {
 	SessionTTLHours int      `json:"session_ttl_hours,omitempty"`
 }
 
+// MCPConfig controls the opt-in read-only MCP listener used by AI agents.
+type MCPConfig struct {
+	Enabled      bool     `json:"enabled"`
+	Addr         string   `json:"addr"`
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
+	TrustProxy   bool     `json:"trust_proxy"`
+}
+
+// Validate fails closed: a non-loopback bind requires an explicit Host allowlist.
+func (m MCPConfig) Validate() error {
+	host, port, err := net.SplitHostPort(m.Addr)
+	if err != nil {
+		return fmt.Errorf("invalid mcp addr %q: %w", m.Addr, err)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+		return fmt.Errorf("invalid mcp addr %q: bad port", m.Addr)
+	}
+	ip := net.ParseIP(host)
+	loopback := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+	if !loopback && len(m.AllowedHosts) == 0 {
+		return fmt.Errorf("mcp addr %q is not loopback: allowed_hosts is required", m.Addr)
+	}
+	return nil
+}
+
 type Config struct {
 	DataDir        string      `json:"data_dir"`
 	AdminAddr      string      `json:"admin_addr"`
@@ -52,6 +81,7 @@ type Config struct {
 	CaddyProxyAddr string      `json:"caddy_proxy_addr"`
 	LogLevel       string      `json:"log_level"`
 	Web            WebConfig   `json:"web"`
+	MCP            MCPConfig   `json:"mcp"`
 	Nginx          NginxConfig `json:"nginx"`
 }
 
@@ -166,6 +196,7 @@ func Default(dataDir string) Config {
 			TrustProxy:      true,
 			SessionTTLHours: DefaultWebSessionTTLHours,
 		},
+		MCP:   MCPConfig{Addr: DefaultMCPAddr},
 		Nginx: DefaultNginxConfig(dataDir),
 	}
 }
@@ -300,6 +331,9 @@ func Load(dataDir string) (Config, error) {
 	if cfg.Web.SessionTTLHours <= 0 {
 		cfg.Web.SessionTTLHours = DefaultWebSessionTTLHours
 	}
+	if strings.TrimSpace(cfg.MCP.Addr) == "" {
+		cfg.MCP.Addr = DefaultMCPAddr
+	}
 	applyNginxDefaults(&cfg.Nginx, cfg.DataDir)
 	if envAddr := strings.TrimSpace(os.Getenv(EnvAdminAddr)); envAddr != "" {
 		cfg.AdminAddr = envAddr
@@ -308,6 +342,14 @@ func Load(dataDir string) (Config, error) {
 		if b, err := strconv.ParseBool(raw); err == nil {
 			cfg.Web.Enabled = b
 		}
+	}
+	if raw := strings.TrimSpace(os.Getenv(EnvMCPEnabled)); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			cfg.MCP.Enabled = b
+		}
+	}
+	if envMCPAddr := strings.TrimSpace(os.Getenv(EnvMCPAddr)); envMCPAddr != "" {
+		cfg.MCP.Addr = envMCPAddr
 	}
 	if envWebAddr := strings.TrimSpace(os.Getenv(EnvWebAddr)); envWebAddr != "" {
 		cfg.Web.Addr = envWebAddr

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbix Deploy — Instalación rápida</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --card: #131a26;
+      --border: #243045;
+      --text: #e6edf7;
+      --muted: #93a4bd;
+      --accent: #38bdf8;
+      --code-bg: #090d14;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 2.5rem 1.25rem;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: 2rem;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      margin: 0 0 2rem;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1.05rem;
+    }
+    .cmd-row {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 0.9rem;
+      overflow-x: auto;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9rem;
+      white-space: nowrap;
+      flex: 1;
+    }
+    button {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.35rem 0.7rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    button:hover {
+      border-color: var(--accent);
+    }
+    .note {
+      margin: 0.65rem 0 0;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    footer {
+      margin-top: 2rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: flex;
+      gap: 1.25rem;
+      flex-wrap: wrap;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Orbix Deploy</h1>
+    <p class="lead">PaaS nativo self-hosted para Python, Go, Node.js y servicios de IA sin Docker. Instala o actualiza verificando SHA-256.</p>
+
+    <section class="card">
+      <h2>Linux (Ubuntu / Debian — AMD64 &amp; ARM64)</h2>
+      <div class="cmd-row">
+        <code id="cmd-linux">curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh</code>
+        <button type="button" data-copy="cmd-linux">Copiar</button>
+      </div>
+      <p class="note">Canal prerelease (beta): <code>curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh -s -- --prerelease</code></p>
+    </section>
+
+    <section class="card">
+      <h2>Windows (PowerShell)</h2>
+      <div class="cmd-row">
+        <code id="cmd-win">irm https://deploy.orbixmx.com/install.ps1 | iex</code>
+        <button type="button" data-copy="cmd-win">Copiar</button>
+      </div>
+      <p class="note">Canal prerelease (beta): <code>$env:ORBIX_CHANNEL='prerelease'; irm https://deploy.orbixmx.com/install.ps1 | iex</code></p>
+    </section>
+
+    <section class="card">
+      <h2>Windows (winget)</h2>
+      <div class="cmd-row">
+        <code id="cmd-winget">winget install OrbixMX.OrbixDeploy</code>
+        <button type="button" data-copy="cmd-winget">Copiar</button>
+      </div>
+      <p class="note">Actualizar: <code>winget upgrade OrbixMX.OrbixDeploy</code></p>
+    </section>
+
+    <footer>
+      <a href="/install.sh">Ver install.sh</a>
+      <a href="/install.ps1">Ver install.ps1</a>
+      <a href="https://github.com/Orbix-MX/Orbix-Ops/releases">GitHub Releases</a>
+      <a href="https://github.com/Orbix-MX/Orbix-Ops">Repositorio</a>
+    </footer>
+  </main>
+
+  <script>
+    document.querySelectorAll("button[data-copy]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var el = document.getElementById(btn.getAttribute("data-copy"));
+        if (!el || !navigator.clipboard) return;
+        navigator.clipboard.writeText(el.textContent).then(function () {
+          var prev = btn.textContent;
+          btn.textContent = "Copiado";
+          setTimeout(function () { btn.textContent = prev; }, 1500);
+        });
+      });
+    });
+  </script>
+</body>
+</html>

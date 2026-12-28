@@ -149,3 +149,40 @@ orbix update config --clear-token
 # Update the local CLI binary directly if orbixd is not running
 orbix update apply --standalone --yes
 ```
+
+---
+
+## 6. Letting AI Agents Read Logs (MCP)
+
+The MCP listener is off by default, read-only and bound to loopback. Read the residual risk in `docs/architecture/SECURITY.md` before enabling it.
+
+```bash
+# 1. Enable the listener, then restart orbixd
+orbix mcp configure --enable
+
+# 2. Allow agents to read the logs of one application
+orbix apps agent-logs enable my-app
+
+# 3. Create a token (shown once)
+orbix agents tokens create --name claude-local --apps my-app --expires 90d
+```
+
+Connect a client to `http://127.0.0.1:9093/mcp` with the header `Authorization: Bearer <token>`. For Claude Code, keep the token in the `ORBIX_AGENT_TOKEN` environment variable and reference it from `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "orbix": {
+      "type": "http",
+      "url": "http://127.0.0.1:9093/mcp",
+      "headers": { "Authorization": "Bearer ${ORBIX_AGENT_TOKEN}" }
+    }
+  }
+}
+```
+
+```bash
+orbix agents sessions list          # connected agents and activity of the last 24 hours
+orbix apps agent-logs disable my-app
+orbix agents tokens revoke <id>     # disconnecting a session does not block its token; this does
+```

@@ -62,3 +62,6 @@ DELETE FROM applications WHERE id = ?;
 
 -- name: CountApplications :one
 SELECT COUNT(*) FROM applications;
+
+-- name: SetAgentLogAccess :one
+UPDATE applications SET agent_log_access = ?, updated_at = ? WHERE id = ? RETURNING *;

@@ -56,6 +56,7 @@ export namespace contracts {
 	    active_deployment_id?: string;
 	    auto_deploy: boolean;
 	    keep_releases: number;
+	    agent_log_access: boolean;
 	    // Go type: time
 	    created_at: any;
 	    // Go type: time
@@ -86,6 +87,7 @@ export namespace contracts {
 	        this.active_deployment_id = source["active_deployment_id"];
 	        this.auto_deploy = source["auto_deploy"];
 	        this.keep_releases = source["keep_releases"];
+	        this.agent_log_access = source["agent_log_access"];
 	        this.created_at = this.convertValues(source["created_at"], null);
 	        this.updated_at = this.convertValues(source["updated_at"], null);
 	    }
@@ -1170,6 +1172,269 @@ export namespace contracts {
 	        this.recent_events = this.convertValues(source["recent_events"], WebhookEventDTO);
 	    }
 	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AgentTokenDTO {
+	    id: string;
+	    name: string;
+	    scopes: string[];
+	    all_apps: boolean;
+	    apps: string[];
+	    status: string;
+	    // Go type: time
+	    created_at: any;
+	    // Go type: time
+	    expires_at: any;
+	    // Go type: time
+	    last_used_at?: any;
+	    // Go type: time
+	    revoked_at?: any;
+
+	    static createFrom(source: any = {}) {
+	        return new AgentTokenDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.scopes = source["scopes"];
+	        this.all_apps = source["all_apps"];
+	        this.apps = source["apps"];
+	        this.status = source["status"];
+	        this.created_at = this.convertValues(source["created_at"], null);
+	        this.expires_at = this.convertValues(source["expires_at"], null);
+	        this.last_used_at = this.convertValues(source["last_used_at"], null);
+	        this.revoked_at = this.convertValues(source["revoked_at"], null);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AgentTokenListResponse {
+	    items: AgentTokenDTO[];
+	    total: number;
+
+	    static createFrom(source: any = {}) {
+	        return new AgentTokenListResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], AgentTokenDTO);
+	        this.total = source["total"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CreateAgentTokenRequest {
+	    name: string;
+	    apps: string[];
+	    expires_in_days?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new CreateAgentTokenRequest(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.apps = source["apps"];
+	        this.expires_in_days = source["expires_in_days"];
+	    }
+	}
+	export class CreateAgentTokenResponse {
+	    token: AgentTokenDTO;
+	    plaintext: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CreateAgentTokenResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = this.convertValues(source["token"], AgentTokenDTO);
+	        this.plaintext = source["plaintext"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AgentSessionDTO {
+	    id: string;
+	    token_id: string;
+	    token_name: string;
+	    client_name: string;
+	    client_version: string;
+	    remote_addr: string;
+	    connected: boolean;
+	    // Go type: time
+	    connected_at: any;
+	    // Go type: time
+	    last_activity_at: any;
+	    calls_by_tool: Record<string, number>;
+	    apps_read: string[];
+	    open_follows: number;
+
+	    static createFrom(source: any = {}) {
+	        return new AgentSessionDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.token_id = source["token_id"];
+	        this.token_name = source["token_name"];
+	        this.client_name = source["client_name"];
+	        this.client_version = source["client_version"];
+	        this.remote_addr = source["remote_addr"];
+	        this.connected = source["connected"];
+	        this.connected_at = this.convertValues(source["connected_at"], null);
+	        this.last_activity_at = this.convertValues(source["last_activity_at"], null);
+	        this.calls_by_tool = source["calls_by_tool"];
+	        this.apps_read = source["apps_read"];
+	        this.open_follows = source["open_follows"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AgentActivityDTO {
+	    token_id: string;
+	    token_name: string;
+	    calls: number;
+	    entries: number;
+	    apps: string[];
+	    // Go type: time
+	    last_activity_at: any;
+
+	    static createFrom(source: any = {}) {
+	        return new AgentActivityDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token_id = source["token_id"];
+	        this.token_name = source["token_name"];
+	        this.calls = source["calls"];
+	        this.entries = source["entries"];
+	        this.apps = source["apps"];
+	        this.last_activity_at = this.convertValues(source["last_activity_at"], null);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AgentSessionListResponse {
+	    mcp_enabled: boolean;
+	    items: AgentSessionDTO[];
+	    connected_count: number;
+	    activity: AgentActivityDTO[];
+
+	    static createFrom(source: any = {}) {
+	        return new AgentSessionListResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mcp_enabled = source["mcp_enabled"];
+	        this.items = this.convertValues(source["items"], AgentSessionDTO);
+	        this.connected_count = source["connected_count"];
+	        this.activity = this.convertValues(source["activity"], AgentActivityDTO);
+	    }
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;

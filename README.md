@@ -74,9 +74,49 @@ flowchart LR
 
 ## Installation
 
-### Windows (Installer — Recommended)
+### Linux (Ubuntu / Debian — AMD64 & ARM64)
 
-1. Build the installer (requires Go, Node.js, Wails v2, and Inno Setup 6):
+Install or upgrade the latest stable release via console (downloads from GitHub Releases, verifies `SHA256SUMS.txt`, and preserves `/var/lib/orbix`):
+
+```bash
+curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh
+```
+
+For prerelease builds (`beta`/`rc`) or a pinned version:
+
+```bash
+curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh -s -- --prerelease
+curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh -s -- --version v0.4.0-beta.4
+```
+
+To build locally from source instead:
+```bash
+go build -o bin/orbixd ./cmd/orbixd
+go build -o bin/orbix ./cmd/orbix
+sudo bash installers/linux/install.sh ./bin
+```
+
+To uninstall safely without deleting `/var/lib/orbix`:
+```bash
+sudo bash installers/linux/uninstall.sh
+```
+
+### Windows (PowerShell or `winget` — Recommended)
+
+Install or upgrade silently via PowerShell (verifies `SHA256SUMS.txt`, installs/upgrades the `OrbixDeploy` Windows Service, CLI, and Desktop app, and preserves `C:\ProgramData\OrbixDeploy`):
+
+```powershell
+irm https://deploy.orbixmx.com/install.ps1 | iex
+```
+
+Or via `winget` (once published to `microsoft/winget-pkgs`; see [docs/guides/DISTRIBUTION.md](docs/guides/DISTRIBUTION.md)):
+
+```powershell
+winget install OrbixMX.OrbixDeploy
+```
+
+To build the Windows installer locally from source (requires Go, Node.js, Wails v2, and Inno Setup 6):
+1. Build the installer:
    ```powershell
    .\installers\windows\build-release.ps1 -Version 0.1.0
    ```
@@ -92,19 +132,6 @@ flowchart LR
 > $env:UV_NO_MODIFY_PATH = "1"
 > irm https://astral.sh/uv/install.ps1 | iex
 > ```
-
-### Linux (Ubuntu / Debian)
-
-```bash
-go build -o bin/orbixd ./cmd/orbixd
-go build -o bin/orbix ./cmd/orbix
-sudo bash installers/linux/install.sh ./bin
-```
-
-To uninstall safely without deleting `/var/lib/orbix`:
-```bash
-sudo bash installers/linux/uninstall.sh
-```
 
 ---
 

@@ -84,6 +84,7 @@ type ApplicationDTO struct {
 	AutoDeploy         bool                 `json:"auto_deploy"`
 	KeepReleases       int                  `json:"keep_releases"`
 	IsDraft            bool                 `json:"is_draft"`
+	AgentLogAccess     bool                 `json:"agent_log_access"`
 	DeployReady        bool                 `json:"deploy_ready"`
 	ValidationErrors   []ValidationIssueDTO `json:"validation_errors,omitempty"`
 	CreatedAt          time.Time            `json:"created_at"`
@@ -465,4 +466,72 @@ type UpdateApplyResponse struct {
 	ManualCommand   string          `json:"manual_command,omitempty"`
 	RestartRequired bool            `json:"restart_required"`
 	RestartIssued   bool            `json:"restart_issued"`
+}
+
+// AgentLogAccessRequest toggles the per-app MCP log access flag. Enabled is a pointer so a
+// missing field is rejected instead of silently disabling access.
+type AgentLogAccessRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+type AgentTokenDTO struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Scopes     []string   `json:"scopes"`
+	AllApps    bool       `json:"all_apps"`
+	Apps       []string   `json:"apps"`   // application names (ID when the app no longer exists); empty when all_apps
+	Status     string     `json:"status"` // active, expired, revoked
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+}
+
+type AgentTokenListResponse struct {
+	Items []AgentTokenDTO `json:"items"`
+	Total int             `json:"total"`
+}
+
+type CreateAgentTokenRequest struct {
+	Name          string   `json:"name"`
+	Apps          []string `json:"apps"`                      // application names or IDs, or exactly ["*"]
+	ExpiresInDays int      `json:"expires_in_days,omitempty"` // 0 = 90 days; max 365
+}
+
+// CreateAgentTokenResponse is the only response that ever carries the plaintext token.
+type CreateAgentTokenResponse struct {
+	Token     AgentTokenDTO `json:"token"`
+	Plaintext string        `json:"plaintext"`
+}
+
+type AgentSessionDTO struct {
+	ID             string         `json:"id"`
+	TokenID        string         `json:"token_id"`
+	TokenName      string         `json:"token_name"`
+	ClientName     string         `json:"client_name"` // empty = unidentified client
+	ClientVersion  string         `json:"client_version"`
+	RemoteAddr     string         `json:"remote_addr"`
+	Connected      bool           `json:"connected"`
+	ConnectedAt    time.Time      `json:"connected_at"`
+	LastActivityAt time.Time      `json:"last_activity_at"`
+	CallsByTool    map[string]int `json:"calls_by_tool"`
+	AppsRead       []string       `json:"apps_read"`
+	OpenFollows    int            `json:"open_follows"`
+}
+
+// AgentActivityDTO aggregates the last 24 hours of audited MCP reads for one token.
+type AgentActivityDTO struct {
+	TokenID        string    `json:"token_id"`
+	TokenName      string    `json:"token_name"`
+	Calls          int       `json:"calls"`
+	Entries        int       `json:"entries"`
+	Apps           []string  `json:"apps"`
+	LastActivityAt time.Time `json:"last_activity_at"`
+}
+
+type AgentSessionListResponse struct {
+	MCPEnabled     bool               `json:"mcp_enabled"`
+	Items          []AgentSessionDTO  `json:"items"`
+	ConnectedCount int                `json:"connected_count"`
+	Activity       []AgentActivityDTO `json:"activity"`
 }

@@ -1,5 +1,12 @@
 # Verifiable Progress Log — Orbix Deploy
 
+## 2026-12-27 — Read-only MCP access to live logs for AI agents (phases 0–4)
+- Plan: `docs/plans/mcp-agent-logs.md`; decision: ADR-0007. Phase 5 (stdio bridge, remote exposure, MCP resources) is not started.
+- Migrations 0010 (`applications.agent_log_access`, off for existing apps) and 0011 (`agent_tokens`).
+- `orbixd`: opt-in listener on `127.0.0.1:9093/mcp` with `list_log_apps`, `get_logs`, `follow_logs` and `get_deployment_log`; in-memory live buffer with cursors in `logs.Manager`; agent session registry.
+- Admin API, CLI (`orbix apps agent-logs`, `orbix agents tokens|sessions`, `orbix mcp`) and UI (Live Logs switch, agent tokens, connected agents, Dashboard counter).
+- Verified on Windows with a real `orbixd`, a deployed Node app and Claude Code as the MCP client, plus the Web UI in a browser. On Linux (WSL) only the new unit/integration tests ran. **Not verified**: `-race` (runs in CI), the Wails desktop window and a VPS.
+
 ## 2026-12-25 — Existing VPS Nginx as public edge (`nginx_https`) — implemented, pending VPS verification
 - Plan: `docs/plans/nginx-proxy.md`; bridge contract: `docs/architecture/nginx-bridge-protocol.md`.
 - New expose mode `nginx_https`: host Nginx terminates `:80`/`:443` + TLS and proxies to the embedded Caddy edge (`127.0.0.1:20180`); blue-green deploys never reload Nginx. No SQLite migration (runtime settings in `system_settings`; installer paths in `config.json` → `nginx`).

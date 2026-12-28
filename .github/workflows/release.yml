@@ -143,3 +143,18 @@ jobs:
           files: release-files/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  winget:
+    needs: [publish]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Submit updated manifest to microsoft/winget-pkgs
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        if: ${{ env.WINGET_TOKEN != '' }}
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: OrbixMX.OrbixDeploy
+          installers-regex: 'OrbixDeploy-Setup-.*-windows-amd64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

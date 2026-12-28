@@ -84,6 +84,9 @@ type Application struct {
 	WatchPaths         []string
 	KeepReleases       int
 	IsDraft            bool
+	// AgentLogAccess lets AI agents read this app's logs over MCP. Off by default; it never
+	// affects the CLI, desktop or Web UI.
+	AgentLogAccess     bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
