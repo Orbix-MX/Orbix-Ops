@@ -8,7 +8,21 @@ Esta guía cubre la instalación de **Orbix Deploy** en Ubuntu (AMD64 y ARM64), 
 
 ## 1. Instalación del daemon (`orbixd`) y CLI (`orbix`)
 
-### Opción A (Recomendada): Desde GitHub Releases (sin instalar Go)
+### Opción A (Recomendada): Un comando vía `curl` (instala o actualiza)
+
+1. Asegura prerrequisitos (`git` y `curl`):
+```bash
+sudo apt-get update && sudo apt-get install -y git curl ca-certificates
+```
+
+2. Instala o actualiza la última versión estable (verifica `SHA256SUMS.txt` automáticamente y conserva `/var/lib/orbix`):
+```bash
+curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh
+```
+
+*(Para canal beta/prerelease usa `curl -sSL https://deploy.orbixmx.com/install.sh | sudo sh -s -- --prerelease`, o fija versión con `--version v0.4.0-beta.4`.)*
+
+### Opción B: Descarga manual desde GitHub Releases (sin instalar Go)
 
 1. Instalar prerrequisitos:
 ```bash
@@ -51,7 +65,7 @@ Cierra y vuelve a abrir tu sesión SSH/terminal y añade a `~/.bashrc`:
 export ORBIX_DATA_DIR=/var/lib/orbix
 ```
 
-### Opción B: Compilar desde código fuente (incluyendo Web UI embebida)
+### Opción C: Compilar desde código fuente (incluyendo Web UI embebida)
 ```bash
 git clone https://github.com/Orbix-MX/Orbix-Ops.git
 cd Orbix-Ops

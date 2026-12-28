@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+
+PackageIdentifier: OrbixMX.OrbixDeploy
+PackageVersion: 0.3.0
+PackageLocale: en-US
+Publisher: Orbix MX
+PublisherUrl: https://github.com/Orbix-MX
+PublisherSupportUrl: https://github.com/Orbix-MX/Orbix-Ops/issues
+PackageName: Orbix Deploy
+PackageUrl: https://deploy.orbixmx.com
+License: MIT
+LicenseUrl: https://github.com/Orbix-MX/Orbix-Ops/blob/main/LICENSE
+ShortDescription: Self-hosted native PaaS for Python, Go, Node.js, and AI services without Docker.
+Tags:
+- paas
+- deploy
+- devops
+- self-hosted
+- python
+- golang
+- nodejs
+- ai
+ReleaseNotesUrl: https://github.com/Orbix-MX/Orbix-Ops/releases/tag/v0.3.0
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0
